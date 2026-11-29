@@ -75,7 +75,20 @@ const taskKeys = () => visibleKeys().filter(k => P(k).type !== "head" || k === S
 $("#loginForm").addEventListener("submit", async e => {
   e.preventDefault(); $("#lMsg").textContent = ""; $("#lSubmit").disabled = true;
   try { await signInWithEmailAndPassword(auth, $("#lEmail").value.trim(), $("#lPass").value); }
-  catch (err) { $("#lMsg").textContent = "Sign-in failed. Check your email and password, or use “Forgot password?”."; }
+  catch (err) {
+    const c = (err && err.code) || "unknown";
+    const why = {
+      "auth/invalid-credential": "The email or password is wrong, or this email has no login yet (Firebase → Authentication → Users).",
+      "auth/wrong-password": "The password is wrong.",
+      "auth/user-not-found": "This email has no login yet. Add it in Firebase → Authentication → Users.",
+      "auth/invalid-email": "That email address isn't valid.",
+      "auth/operation-not-allowed": "Email/Password sign-in is switched off. Turn it on in Firebase → Authentication → Sign-in method.",
+      "auth/unauthorized-domain": "This website address isn't allowed yet. Add it in Firebase → Authentication → Settings → Authorized domains.",
+      "auth/network-request-failed": "Couldn't reach Firebase. Check your internet connection.",
+      "auth/too-many-requests": "Too many attempts. Wait a few minutes or use “Forgot password?”."
+    }[c] || (c.includes("api-key") ? "The settings in config.js are wrong. Copy them again from Firebase → Project settings → Your apps." : "Sign-in failed.");
+    $("#lMsg").textContent = why + " (code: " + c + ")";
+  }
   $("#lSubmit").disabled = false;
 });
 $("#lForgot").addEventListener("click", async () => {
