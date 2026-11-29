@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Team Daily Tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- SIGN IN -->
+<main id="loginView" class="login" hidden>
+  <form id="loginForm" class="loginCard" autocomplete="on">
+    <h1>Team Daily Tracker</h1>
+    <p class="sub">Necsols Amazon Growth Division</p>
+    <label class="field"><span>Email</span><input type="email" id="lEmail" required autocomplete="username"></label>
+    <label class="field"><span>Password</span><input type="password" id="lPass" required autocomplete="current-password"></label>
+    <button class="btn primary" type="submit" id="lSubmit">Sign in</button>
+    <button class="btn ghost" type="button" id="lForgot">Forgot password?</button>
+    <p class="hint" id="lMsg" role="status"></p>
+  </form>
+</main>
+
+<!-- APP -->
+<div id="appView" class="wrap" hidden>
+  <header class="top">
+    <div>
+      <h1>Team Daily Tracker</h1>
+      <div class="sub">Necsols Amazon Growth Division · daily tasks, monthly metrics and quarterly appraisal data</div>
+    </div>
+    <div class="who"><span id="whoName" class="pill mgr"></span><button class="btn sm" id="signOut">Sign out</button></div>
+  </header>
+
+  <div class="banner" id="banner" hidden></div>
+
+  <nav class="tabs" role="tablist" id="tabs">
+    <button class="tab" data-tab="tasks" aria-selected="true">Daily tasks</button>
+    <button class="tab" data-tab="recurring" aria-selected="false">Recurring tasks</button>
+    <button class="tab" data-tab="metrics" aria-selected="false">Monthly metrics</button>
+    <button class="tab" data-tab="quarter" aria-selected="false">Quarter review</button>
+    <button class="tab" data-tab="team" aria-selected="false" hidden id="teamTab">Team &amp; logins</button>
+  </nav>
+
+  <!-- DAILY TASKS -->
+  <section id="v-tasks" class="view">
+    <div class="toolbar">
+      <div class="field"><span>Date</span>
+        <div class="row">
+          <button class="iconbtn" id="prevDay" aria-label="Previous">‹</button>
+          <input type="date" id="dateIn">
+          <button class="iconbtn" id="nextDay" aria-label="Next">›</button>
+          <button class="btn" id="todayBtn">Today</button>
+        </div>
+      </div>
+      <div class="field"><span>Show</span>
+        <div class="seg" id="rangeSeg">
+          <button data-range="day">Day</button><button data-range="week">Week</button><button data-range="month">Month</button>
+        </div>
+      </div>
+      <label class="field"><span>Person</span><select id="memberFilter"></select></label>
+      <label class="field"><span>Status</span>
+        <select id="statusFilter">
+          <option value="all">All</option><option value="pending">Pending / overdue</option><option value="ontime">Done on time</option><option value="delayed">Delayed</option><option value="unreviewed">Awaiting review</option>
+        </select>
+      </label>
+    </div>
+    <div class="kpis" id="kpis"></div>
+    <details class="add panel" id="addBox">
+      <summary>Add a one-off task</summary>
+      <form id="addForm" class="addgrid" autocomplete="off">
+        <label class="field"><span>Date</span><input type="date" id="aDate" required></label>
+        <label class="field"><span>Person</span><select id="aMember" required></select></label>
+        <label class="field"><span>Category</span><select id="aCat"></select></label>
+        <label class="field wide"><span>Task</span><input type="text" id="aTitle" required maxlength="300" placeholder="e.g. Fix suppressed listing on Barrier Mat L2"></label>
+        <button class="btn primary" type="submit" id="aSubmit">Add task</button>
+      </form>
+      <p class="hint pad">Tasks that repeat every day, week or month belong in Recurring tasks, which adds them automatically.</p>
+    </details>
+    <div class="tablewrap live">
+      <table class="tasks">
+        <thead><tr><th style="width:84px">Date</th><th style="width:150px">Person</th><th>Task</th><th style="width:170px">Status</th><th style="width:230px">Note / reason</th><th style="width:96px">Rating</th><th style="width:260px">Reviewer comment</th><th style="width:70px"></th></tr></thead>
+        <tbody id="taskBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- RECURRING -->
+  <section id="v-recurring" class="view" hidden>
+    <div class="card" id="rFormCard">
+      <div>
+        <h2>Set up a recurring task</h2>
+        <p class="hint">Set it once. Daily tasks appear on every working day, weekly tasks on the chosen day (due by the end of that week), monthly tasks on the chosen date (due by month end). A task for a whole level, such as all sales executives, applies to everyone at that level.</p>
+      </div>
+      <form id="rForm" class="rgrid" autocomplete="off">
+        <label class="field"><span>Applies to</span><select id="rTarget" required></select></label>
+        <label class="field"><span>Repeats</span><select id="rFreq"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label>
+        <label class="field" id="rWeekdayWrap" hidden><span>On</span><select id="rWeekday"></select></label>
+        <label class="field" id="rDomWrap" hidden><span>Day of month</span><input type="number" id="rDom" min="1" max="31" value="1"></label>
+        <label class="field"><span>Category</span><select id="rCat"></select></label>
+        <label class="field wide"><span>Task</span><input type="text" id="rTitle" required maxlength="300"></label>
+        <label class="field"><span>Starts</span><input type="date" id="rStart" required></label>
+        <button class="btn primary" type="submit" id="rSubmit">Add recurring task</button>
+      </form>
+    </div>
+    <div class="toolbar">
+      <label class="field"><span>Show</span><select id="rFilter"></select></label>
+      <div class="field"><span>Working days for daily tasks</span><div class="seg" id="workdays"></div></div>
+    </div>
+    <div class="tablewrap live">
+      <table style="min-width:900px">
+        <thead><tr><th style="width:200px">Applies to</th><th>Task</th><th style="width:170px">Repeats</th><th style="width:100px">Starts</th><th style="width:100px">Status</th><th style="width:80px"></th></tr></thead>
+        <tbody id="rBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- METRICS -->
+  <section id="v-metrics" class="view" hidden>
+    <div class="toolbar">
+      <label class="field"><span>Person</span><select id="mMember"></select></label>
+      <label class="field"><span>Month</span><input type="month" id="mMonth"></label>
+    </div>
+    <div class="grid2">
+      <div class="card flush">
+        <div class="cardhead"><h2 id="mTitle">Metrics</h2><button class="btn sm" id="mAdd">Add metric</button></div>
+        <div class="scrollx live">
+          <table style="min-width:720px">
+            <thead><tr><th style="width:28%">Metric</th><th style="width:16%">Target</th><th style="width:16%">Actual</th><th>Note / reason if missed</th><th style="width:40px"></th></tr></thead>
+            <tbody id="mBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card live" id="mReview"></div>
+    </div>
+  </section>
+
+  <!-- QUARTER -->
+  <section id="v-quarter" class="view" hidden>
+    <div class="toolbar"><label class="field"><span>Quarter</span><select id="qSel"></select></label></div>
+    <div class="qcards" id="qCards"></div>
+    <div id="qDetail"></div>
+  </section>
+
+  <!-- TEAM (admin) -->
+  <section id="v-team" class="view" hidden>
+    <div class="card">
+      <h2>Team &amp; logins</h2>
+      <p class="hint">Set each person's work email, who they report to, and create their login. “Create login” sends them an email to set their own password. A manager can edit tasks, recurring tasks, ratings and comments only for the people who report to them.</p>
+      <div class="scrollx live">
+        <table style="min-width:980px">
+          <thead><tr><th style="width:190px">Name</th><th style="width:200px">Role</th><th style="width:180px">Reports to</th><th>Login email</th><th style="width:220px"></th></tr></thead>
+          <tbody id="pBody"></tbody>
+        </table>
+      </div>
+      <form id="pAdd" class="rgrid" autocomplete="off">
+        <label class="field"><span>New person</span><input type="text" id="pName" placeholder="Full name" required maxlength="80"></label>
+        <label class="field"><span>Level</span><select id="pType"></select></label>
+        <label class="field"><span>Reports to</span><select id="pMgr"></select></label>
+        <button class="btn" type="submit">Add person</button>
+      </form>
+    </div>
+    <div class="card">
+      <h2>Import data</h2>
+      <p class="hint">One-time import of the team, recurring tasks and task history from the Claude tracker. Choose the <b>import-data.json</b> file. Running it again does not duplicate anything.</p>
+      <div class="row"><input type="file" id="importFile" accept=".json,application/json"><button class="btn" id="importBtn">Import</button></div>
+      <p class="hint" id="importMsg" role="status"></p>
+    </div>
+  </section>
+</div>
+
+<div id="setupView" class="login" hidden>
+  <div class="loginCard" id="setupCard"></div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
