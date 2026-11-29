@@ -44,6 +44,10 @@ const fmtDate = s => parse(s).toLocaleDateString("en-GB", { day: "numeric", mont
 const monthName = m => new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
 const ordinal = n => n + (n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th");
 const now = () => new Date().toISOString();
+const AV = ["#5B5BF0","#0E8F6A","#C2531E","#2D6FD6","#A43FC1","#B0841A","#D2386C","#3B8299"];
+const initials = n => String(n || "?").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("");
+const avatar = (n, cls = "") => { let h = 0; for (const c of String(n)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return `<span class="avatar ${cls}" style="background:${AV[h % AV.length]}" aria-hidden="true">${esc(initials(n))}</span>`; };
+const personCell = (name, sub) => `<div class="person">${avatar(name)}<div><div class="mname">${esc(name)}</div>${sub ? `<div class="mrole">${esc(sub)}</div>` : ""}</div></div>`;
 const cleanRating = x => { const n = Number(x); return isFinite(n) && x !== "" ? Math.min(10, Math.max(1, Math.round(n * 10) / 10)) : null; };
 let tt; function toast(m) { const t = $("#toast"); t.textContent = m; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => t.hidden = true, 3500); }
 function banner(m) { const b = $("#banner"); b.hidden = !m; b.textContent = m || ""; }
@@ -325,20 +329,20 @@ function renderTasks() {
   else if (S.status === "ontime" || S.status === "delayed") rows = list.filter(t => t.status === S.status);
   else if (S.status === "unreviewed") rows = list.filter(needsReview);
   const body = $("#taskBody");
-  if (!rows.length) { body.innerHTML = `<tr><td colspan="8"><div class="empty-state"><b>No tasks for this ${S.range}</b>Recurring tasks appear automatically. Use “Add a one-off task” for anything else.</div></td></tr>`; return; }
+  if (!rows.length) { body.innerHTML = `<tr><td colspan="5"><div class="empty-state"><b>No tasks for this ${S.range}</b>Recurring tasks appear automatically. Use “Add a one-off task” for anything else.</div></td></tr>`; return; }
   body.innerHTML = rows.map(t => {
     const p = P(t.member), upd = canUpdate(t.member), mng = canManage(t.member) && t.member !== S.me, r = rev(t.id);
     const freq = t.freq ? ` <span class="cat">${t.recId ? "↻ " : ""}${t.freq === "daily" ? "Daily" : t.freq === "weekly" ? "Weekly" : "Monthly"}${t.due && t.due !== t.date ? ` · due ${fmtDate(t.due)}` : ""}</span>` : "";
     const canDel = canManage(t.member) && (t.member !== S.me || S.isAdmin) || (t.member === S.me && t.createdBy === S.me);
+    const del = canDel ? `<button class="btn ghost sm" data-act="del" data-id="${t.id}">${S.confirmDel === t.id ? "Confirm" : "Delete"}</button>` : "";
     return `<tr>
-      <td class="date">${fmtDate(t.date)}</td>
-      <td><div class="mname">${esc(p.name)}</div><div class="mrole">${esc(p.role || LEVELS[p.type]?.label || "")}</div></td>
-      <td>${mng ? `<input type="text" data-f="title" data-id="${t.id}" value="${esc(t.title)}" maxlength="300" style="width:100%">` : `<div>${esc(t.title)}</div>`}<span class="cat">${esc(t.category || "Other")}</span>${freq}</td>
+      <td>${personCell(p.name, p.role || LEVELS[p.type]?.label || "")}</td>
+      <td>${mng ? `<textarea class="titleEdit" data-f="title" data-id="${t.id}" rows="2" maxlength="300">${esc(t.title)}</textarea>` : `<div class="ttl">${esc(t.title)}</div>`}
+        <div class="meta"><span class="cat when">${fmtDate(t.date)}</span><span class="cat">${esc(t.category || "Other")}</span>${freq}${del}</div></td>
       <td>${statusCell(t, upd)}</td>
       <td>${upd ? `<textarea data-f="reason" data-id="${t.id}" rows="2" maxlength="800" placeholder="${t.status === "delayed" || isOverdue(t) ? "Why was it delayed or missed?" : "Result, blockers or notes"}">${esc(t.reason || "")}</textarea>` : `<div class="ro ${t.reason ? "" : "empty"}">${t.reason ? esc(t.reason) : "No note"}</div>`}</td>
-      <td>${mng ? `<input type="number" min="1" max="10" step="0.5" data-r="rating" data-id="${t.id}" value="${r.rating ?? ""}" placeholder="/10">` : `<span class="rbig">${typeof r.rating === "number" ? r.rating : "–"}</span>`}</td>
-      <td>${mng ? `<textarea data-r="comment" data-id="${t.id}" rows="2" maxlength="600" placeholder="Your comment">${esc(r.comment || "")}</textarea>` : `<div class="ro ${r.comment ? "" : "empty"}">${r.comment ? esc(r.comment) : "Not reviewed yet"}</div>`}</td>
-      <td>${canDel ? `<button class="btn ghost sm" data-act="del" data-id="${t.id}">${S.confirmDel === t.id ? "Confirm" : "Delete"}</button>` : ""}</td></tr>`;
+      <td>${mng ? `<div class="review"><label class="rate"><input type="number" min="1" max="10" step="0.5" data-r="rating" data-id="${t.id}" value="${r.rating ?? ""}" placeholder="–"><span>/ 10</span></label><textarea data-r="comment" data-id="${t.id}" rows="2" maxlength="600" placeholder="Your comment">${esc(r.comment || "")}</textarea></div>`
+        : `<div class="review"><div><span class="rbig">${typeof r.rating === "number" ? r.rating : "–"}</span> <span class="hint">/ 10</span></div><div class="ro ${r.comment ? "" : "empty"}">${r.comment ? esc(r.comment) : "Not reviewed yet"}</div></div>`}</td></tr>`;
   }).join("");
 }
 $("#taskBody").addEventListener("click", async e => {
@@ -393,9 +397,9 @@ function renderRecurring() {
     .sort((a, b) => (a.scope === b.scope ? 0 : a.scope === "role" ? -1 : 1) || String(a.role || a.member).localeCompare(String(b.role || b.member)) || ["daily", "weekly", "monthly"].indexOf(a.freq) - ["daily", "weekly", "monthly"].indexOf(b.freq) || String(a.title).localeCompare(String(b.title)));
   $("#rBody").innerHTML = rows.length ? rows.map(r => {
     const can = canEditTpl(r), on = r.active !== false;
-    const who = r.scope === "role" ? `<div class="mname">${esc(LEVELS[r.role]?.plural || r.role)}</div><div class="mrole">${membersFor(r).length} people</div>` : `<div class="mname">${esc(P(r.member).name)}</div><div class="mrole">Just this person</div>`;
+    const who = r.scope === "role" ? `<div class="mname">${esc(LEVELS[r.role]?.plural || r.role)}</div><div class="mrole">${membersFor(r).length} people</div>` : personCell(P(r.member).name, "Just this person");
     return `<tr><td>${who}</td>
-      <td>${can ? `<input type="text" data-tid="${r.id}" value="${esc(r.title)}" maxlength="300">` : esc(r.title)}<span class="cat">${esc(r.category || "Other")}</span></td>
+      <td>${can ? `<textarea class="titleEdit" data-tid="${r.id}" rows="1" maxlength="300">${esc(r.title)}</textarea>` : `<div class="ttl">${esc(r.title)}</div>`}<span class="cat">${esc(r.category || "Other")}</span></td>
       <td>${repeatsLabel(r)}</td><td class="date">${r.start ? fmtDate(r.start) : "–"}</td>
       <td><button class="toggle ${on ? "on" : ""}" data-ttoggle="${r.id}" ${can ? "" : "disabled"}>${on ? "Active" : "Paused"}</button></td>
       <td>${can ? `<button class="btn ghost sm" data-tdel="${r.id}">${S.confirmDel === "r:" + r.id ? "Confirm" : "Delete"}</button>` : ""}</td></tr>`;
@@ -475,7 +479,7 @@ function renderQuarter() {
   $("#qSel").innerHTML = opts.map(q => `<option value="${q}" ${q === S.qSel ? "selected" : ""}>${q.replace("-", " ")}</option>`).join("");
   const keys = taskKeys().filter(k => P(k).type !== "head");
   $("#qCards").innerHTML = keys.map(k => { const s = memberQuarter(k), done = s.on + s.del, p = P(k);
-    return `<button class="qcard" data-q="${k}" aria-pressed="${S.qMember === k}"><div><div class="mname">${esc(p.name)}</div><div class="mrole">${esc(p.role || LEVELS[p.type]?.label || "")}</div></div>
+    return `<button class="qcard" data-q="${k}" aria-pressed="${S.qMember === k}">${personCell(p.name, p.role || LEVELS[p.type]?.label || "")}
       <div class="bar">${done ? `<i class="g" style="width:${s.on / done * 100}%"></i><i class="r" style="width:${s.del / done * 100}%"></i>` : ""}</div>
       <div class="qstats"><div><b>${s.tasks.length}</b><span>Tasks</span></div><div><b>${done ? Math.round(s.on / done * 100) + "%" : "–"}</b><span>On time</span></div><div><b>${s.del}</b><span>Delayed</span></div>
       <div><b>${s.over}</b><span>Overdue</span></div><div><b>${s.avg != null ? s.avg.toFixed(1) : "–"}</b><span>Task avg</span></div><div><b>${s.mavg != null ? s.mavg.toFixed(1) : "–"}</b><span>Metric avg</span></div></div></button>`; }).join("");
@@ -504,7 +508,7 @@ function renderTeam() {
   const keys = sortedKeys([...S.people.keys()]);
   const mgrOpts = sel => `<option value="">— nobody —</option>` + keys.map(k => `<option value="${k}" ${k === sel ? "selected" : ""}>${esc(P(k).name)}</option>`).join("");
   $("#pBody").innerHTML = keys.map(k => { const p = P(k);
-    return `<tr><td><div class="mname">${esc(p.name)}</div>${p.active === false ? `<div class="mrole">Inactive</div>` : ""}</td>
+    return `<tr><td>${personCell(p.name, p.active === false ? "Inactive" : "")}</td>
       <td><select data-pk="${k}" data-pf="type">${Object.entries(LEVELS).map(([v, l]) => `<option value="${v}" ${v === p.type ? "selected" : ""}>${esc(l.label)}</option>`).join("")}</select></td>
       <td><select data-pk="${k}" data-pf="manager">${mgrOpts(p.manager)}</select></td>
       <td><input type="text" data-pk="${k}" data-pf="email" value="${esc(p.email || "")}" placeholder="name@company.com" maxlength="120"></td>
@@ -590,7 +594,7 @@ function fillSelects() {
   $("#aCat").innerHTML = CATS.map(c => `<option>${c}</option>`).join(""); $("#rCat").innerHTML = $("#aCat").innerHTML;
   $("#rWeekday").innerHTML = [1, 2, 3, 4, 5, 6, 0].map(d => `<option value="${d}">${DAYS_LONG[d]}</option>`).join("");
   if (!$("#rStart").value) $("#rStart").value = todayISO(); if (!$("#aDate").value) $("#aDate").value = S.date;
-  const p = P(S.me); $("#whoName").textContent = p.name + " · " + (S.isAdmin ? "Admin" : (p.role || LEVELS[p.type]?.label || ""));
+  const p = P(S.me); $("#whoName").innerHTML = `${avatar(p.name)}<div class="txt" style="min-width:0"><div class="nm">${esc(p.name)}</div><div class="rl">${esc(S.isAdmin ? "Admin" : (p.role || LEVELS[p.type]?.label || ""))}</div></div>`;
   syncRForm();
 }
 document.querySelector("#tabs").addEventListener("click", e => { const b = e.target.closest(".tab"); if (!b) return; S.tab = b.dataset.tab; syncSubs(); render(); });
