@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=2">
+<link rel="stylesheet" href="styles.css?v=3">
 </head>
 <body>
 
@@ -59,12 +59,14 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9"/><path d="M16 3.1a4 4 0 0 1 0 7.8"/></svg><span>Team &amp; logins</span></button>
     </nav>
     <div class="me">
+      <label class="viewAs" id="viewAsWrap" hidden><span>Preview as</span><select id="viewAs"></select></label>
       <div id="whoName" class="whoName"></div>
       <button class="btn ghostDark sm" id="signOut">Sign out</button>
     </div>
   </aside>
 
   <main class="main">
+    <div class="previewBar" id="previewBar" hidden></div>
     <div class="banner" id="banner" hidden></div>
 
     <!-- DAILY TASKS -->
@@ -88,20 +90,21 @@
         <label class="field inline"><span>Person</span><select id="memberFilter"></select></label>
         <label class="field inline"><span>Status</span>
           <select id="statusFilter">
-            <option value="all">All</option><option value="pending">Pending / overdue</option><option value="ontime">Done on time</option><option value="delayed">Delayed</option><option value="unreviewed">Awaiting review</option>
+            <option value="all">All</option><option value="pending">Pending</option><option value="overdue">Overdue</option><option value="ontime">Completed on time</option><option value="delayed">Completed late</option><option value="assigned">Assigned tasks</option><option value="unreviewed">Awaiting review</option>
           </select>
         </label>
       </div>
       <details class="add panel" id="addBox">
-        <summary><span class="plus">+</span>Add a one-off task</summary>
+        <summary><span class="plus">+</span><span id="addTitle">Assign a task</span></summary>
         <form id="addForm" class="addgrid" autocomplete="off">
-          <label class="field"><span>Date</span><input type="date" id="aDate" required></label>
-          <label class="field"><span>Person</span><select id="aMember" required></select></label>
-          <label class="field"><span>Category</span><select id="aCat"></select></label>
+          <label class="field"><span>Assign to</span><select id="aMember" required></select></label>
           <label class="field wide"><span>Task</span><input type="text" id="aTitle" required maxlength="300" placeholder="e.g. Fix suppressed listing on Barrier Mat L2"></label>
-          <button class="btn primary" type="submit" id="aSubmit">Add task</button>
+          <label class="field"><span>Category</span><select id="aCat"></select></label>
+          <label class="field"><span>Due date</span><input type="date" id="aDate" required></label>
+          <label class="field"><span>Due time <i>(optional)</i></span><input type="time" id="aTime"></label>
+          <button class="btn primary" type="submit" id="aSubmit">Assign task</button>
         </form>
-        <p class="hint pad">Tasks that repeat every day, week or month belong in Recurring tasks, which adds them automatically.</p>
+        <p class="hint pad">The task stays on their list every day until it’s marked complete. If it’s completed after the due date and time, it’s recorded as late automatically. Tasks that repeat every day, week or month belong in Recurring tasks.</p>
       </details>
       <div class="tablewrap live">
         <table class="tasks">
@@ -208,6 +211,6 @@
 </div>
 
 <div class="toast" id="toast" hidden></div>
-<script type="module" src="app.js?v=2"></script>
+<script type="module" src="app.js?v=3"></script>
 </body>
 </html>

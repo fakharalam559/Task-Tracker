@@ -44,6 +44,9 @@ const fmtDate = s => parse(s).toLocaleDateString("en-GB", { day: "numeric", mont
 const monthName = m => new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
 const ordinal = n => n + (n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th");
 const now = () => new Date().toISOString();
+const nowLocal = () => { const d = new Date(); return iso(d) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+const fmtTime = t => { if (!t) return ""; let [h, m] = t.split(":").map(Number); const ap = h >= 12 ? "pm" : "am"; h = h % 12 || 12; return h + ":" + pad(m) + " " + ap; };
+const lateText = mins => mins < 60 ? Math.max(1, mins) + "m" : mins < 1440 ? Math.round(mins / 60) + "h" : Math.ceil(mins / 1440) + "d";
 const AV = ["#5B5BF0","#0E8F6A","#C2531E","#2D6FD6","#A43FC1","#B0841A","#D2386C","#3B8299"];
 const initials = n => String(n || "?").split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("");
 const avatar = (n, cls = "") => { let h = 0; for (const c of String(n)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return `<span class="avatar ${cls}" style="background:${AV[h % AV.length]}" aria-hidden="true">${esc(initials(n))}</span>`; };
@@ -51,7 +54,7 @@ const personCell = (name, sub) => `<div class="person">${avatar(name)}<div><div 
 const cleanRating = x => { const n = Number(x); return isFinite(n) && x !== "" ? Math.min(10, Math.max(1, Math.round(n * 10) / 10)) : null; };
 let tt; function toast(m) { const t = $("#toast"); t.textContent = m; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => t.hidden = true, 3500); }
 function banner(m) { const b = $("#banner"); b.hidden = !m; b.textContent = m || ""; }
-async function guard(p) { try { return await p; } catch (e) { toast(e && e.code === "permission-denied" ? "You don't have permission to change that." : "Couldn't save: " + (e && e.message || "try again")); throw e; } }
+async function guard(p) { if (S.preview) { toast("Preview is read-only. Exit preview to make changes."); throw new Error("preview"); } try { return await p; } catch (e) { toast(e && e.code === "permission-denied" ? "You don't have permission to change that." : "Couldn't save: " + (e && e.message || "try again")); throw e; } }
 
 let LS = {}; try { LS = JSON.parse(localStorage.getItem("tdt") || "{}"); } catch (e) {}
 const saveLS = () => { try { localStorage.setItem("tdt", JSON.stringify(LS)); } catch (e) {} };
@@ -61,7 +64,8 @@ const S = {
   email: null, me: null, people: new Map(), isAdmin: false,
   tab: "tasks", date: todayISO(), range: LS.range || "day", member: "all", status: "all",
   tasks: new Map(), reviews: new Map(), metrics: new Map(), recurring: new Map(), gen: new Map(), settings: {},
-  taskSubs: new Map(), rSubs: new Map(), mSubs: new Map(), staticUnsubs: [],
+  taskSubs: new Map(), rSubs: new Map(), mSubs: new Map(), openSubs: new Map(), openTasks: new Map(), staticUnsubs: [],
+  realMe: null, preview: false,
   loaded: { people: false, recurring: false, gen: false, settings: false },
   mMember: null, mMonth: todayISO().slice(0, 7), qSel: qOf(todayISO()), qMember: null, rFilter: "all", confirmDel: null
 };
@@ -150,6 +154,7 @@ function stopAll() {
   S.staticUnsubs.forEach(u => u()); S.staticUnsubs = [];
   S.taskSubs.forEach(s => s.unsub()); S.taskSubs.clear();
   S.rSubs.forEach(s => s.unsub()); S.rSubs.clear(); S.mSubs.forEach(s => s.unsub()); S.mSubs.clear();
+  S.openSubs.forEach(s => s.unsub()); S.openSubs.clear(); S.openTasks.clear(); S.preview = false; S.realMe = null; document.body.classList.remove("previewing");
   S.tasks.clear(); S.reviews.clear(); S.metrics.clear(); S.gen.clear(); S.recurring.clear(); S.people.clear();
   Object.keys(S.loaded).forEach(k => S.loaded[k] = false);
 }
@@ -160,7 +165,7 @@ function startApp() {
   S.staticUnsubs.push(onSnapshot(collection(db, "people"), snap => {
     S.people.clear(); snap.docs.forEach(d => S.people.set(d.id, d.data()));
     S.isAdmin = !!P(S.me).admin;
-    S.loaded.people = true; $("#teamTab").hidden = !S.isAdmin;
+    S.loaded.people = true; $("#teamTab").hidden = !S.isAdmin; if (S.tab === "team" && !S.isAdmin) S.tab = "tasks";
     if (!S.mMember || !visibleKeys().includes(S.mMember)) S.mMember = S.me;
     fillSelects(); syncSubs(); subscribeGen(); maybeGenerate(); render();
   }, err => banner("Couldn't load the team: " + err.message)));
@@ -207,6 +212,7 @@ function neededMonths() {
 function syncSubs() {
   if (!S.me || !S.loaded.people) return;
   subscribeSet(S.tasks, S.taskSubs, "tasks", "month", neededMonths());
+  subscribeSet(S.openTasks, S.openSubs, "tasks", "open", [true]);
   const qs = [...new Set([qOf(S.date), S.qSel, qOf(S.mMonth + "-01")])];
   subscribeSet(S.reviews, S.rSubs, "reviews", "q", qs);
   subscribeSet(S.metrics, S.mSubs, "metrics", "q", qs);
@@ -247,7 +253,7 @@ function membersFor(r) {
 }
 let genBusy = false, genAgain = false;
 async function maybeGenerate() {
-  if (!S.me || !Object.values(S.loaded).every(Boolean)) return;
+  if (!S.me || S.preview || !Object.values(S.loaded).every(Boolean)) return;
   if (genBusy) { genAgain = true; return; } genBusy = true;
   const today = todayISO(), floor = addDays(today, -31); let made = 0;
   try {
@@ -287,9 +293,16 @@ function rangeBounds() {
   if (S.range === "week") { const a = weekStart(S.date); return [a, addDays(a, 6)]; }
   return [S.date.slice(0, 7) + "-01", S.date.slice(0, 7) + "-" + pad(monthLen(S.date.slice(0, 7)))];
 }
-const isOverdue = t => t.status !== "ontime" && t.status !== "delayed" && (t.due || t.date) < todayISO();
+const isDone = t => t.status === "ontime" || t.status === "delayed";
+const dueAt = t => (t.due || t.date) + "T" + (t.dueTime || "23:59");
+const isOverdue = t => !isDone(t) && dueAt(t) < nowLocal();
+function dueLabel(t) {
+  const d = t.due || t.date, tm = t.dueTime ? ", " + fmtTime(t.dueTime) : "";
+  const day = d === todayISO() ? "today" : d === addDays(todayISO(), 1) ? "tomorrow" : fmtDate(d);
+  return (isOverdue(t) ? "Was due " : "Due ") + day + tm;
+}
 const rev = id => S.reviews.get(id) || {};
-const needsReview = t => (t.status === "ontime" || t.status === "delayed" || isOverdue(t)) && !rev(t.id).comment && typeof rev(t.id).rating !== "number";
+const needsReview = t => (isDone(t) || isOverdue(t)) && !rev(t.id).comment && typeof rev(t.id).rating !== "number";
 function inFilter(k) {
   if (S.member === "all") return true;
   if (S.member === "team") return P(k).manager === S.me;
@@ -297,9 +310,12 @@ function inFilter(k) {
   return k === S.member;
 }
 function taskList() {
-  const [a, b] = rangeBounds();
-  return [...S.tasks.entries()].map(([id, t]) => ({ id, ...t }))
-    .filter(t => t.date >= a && t.date <= b && inFilter(t.member) && S.people.has(t.member))
+  const [a, b] = rangeBounds(), today = todayISO(), all = new Map();
+  for (const [id, t] of S.tasks) if (t.date >= a && t.date <= b) all.set(id, { id, ...t });
+  // Assigned tasks stay on the list from the day they were given until they're completed.
+  if (b >= today) for (const [id, t] of S.openTasks) if (t.open && t.date <= b && !isDone(t)) all.set(id, { id, ...t, carried: t.date < a });
+  return [...all.values()]
+    .filter(t => inFilter(t.member) && S.people.has(t.member))
     .sort((x, y) => x.date === y.date ? ((P(x.member).order ?? 99) - (P(y.member).order ?? 99)) || String(x.createdAt).localeCompare(String(y.createdAt)) : y.date.localeCompare(x.date));
 }
 function renderKpis(list) {
@@ -310,53 +326,67 @@ function renderKpis(list) {
   const rate = (on + del) ? Math.round(on / (on + del) * 100) + "%" : "–";
   const awaiting = list.filter(t => canManage(t.member) && t.member !== S.me && needsReview(t)).length;
   $("#kpis").innerHTML = `<div class="kpi"><b>${list.length}</b><span>Tasks</span></div>
-    <div class="kpi good"><b>${on}</b><span>Done on time</span></div><div class="kpi bad"><b>${del}</b><span>Delayed</span></div>
-    <div class="kpi ${over ? "warn" : ""}"><b>${pend}</b><span>Pending${over ? ` · ${over} overdue` : ""}</span></div>
+    <div class="kpi"><b>${pend - over}</b><span>Pending</span></div><div class="kpi ${over ? "warn" : ""}"><b>${over}</b><span>Overdue</span></div>
+    <div class="kpi good"><b>${on}</b><span>Completed on time</span></div><div class="kpi bad"><b>${del}</b><span>Completed late</span></div>
     <div class="kpi"><b>${rate}</b><span>On-time rate</span></div><div class="kpi"><b>${avg}</b><span>Avg rating</span></div>
-    <div class="kpi ${awaiting ? "warn" : ""}"><b>${awaiting}</b><span>Awaiting your review</span></div>`;
+    ${S.isAdmin || reportsOf(S.me).length ? `<div class="kpi ${awaiting ? "warn" : ""}"><b>${awaiting}</b><span>Awaiting your review</span></div>` : ""}`;
 }
 function statusCell(t, can) {
-  const chip = t.status === "ontime" ? `<span class="chip ontime">Done on time</span>` : t.status === "delayed" ? `<span class="chip delayed">Delayed${t.delayDays ? ` · ${t.delayDays}d` : ""}</span>` : isOverdue(t) ? `<span class="chip overdue">Overdue</span>` : `<span class="chip pending">Pending</span>`;
-  return `<div class="status">${chip}<div class="sbtns">
-    <button class="sbtn ${t.status === "ontime" ? "on-ontime" : ""}" data-act="status" data-v="ontime" data-id="${t.id}" ${can ? "" : "disabled"}>On time</button>
-    <button class="sbtn ${t.status === "delayed" ? "on-delayed" : ""}" data-act="status" data-v="delayed" data-id="${t.id}" ${can ? "" : "disabled"}>Delayed</button></div>
-    ${t.status === "delayed" ? `<label class="delayin">Days late <input type="number" min="0" max="365" data-f="delayDays" data-id="${t.id}" value="${t.delayDays ?? ""}" ${can ? "" : "disabled"}></label>` : ""}</div>`;
+  const late = t.status === "delayed" ? ` · ${t.lateMins != null ? lateText(t.lateMins) : (t.delayDays ? t.delayDays + "d" : "")} late` : "";
+  const chip = t.status === "ontime" ? `<span class="chip ontime">Completed on time</span>`
+    : t.status === "delayed" ? `<span class="chip delayed">Completed${late}</span>`
+    : isOverdue(t) ? `<span class="chip overdue">Overdue</span>` : `<span class="chip pending">Pending</span>`;
+  const when = isDone(t) ? (t.completedAt ? `<span class="due">Done ${fmtDate(iso(new Date(t.completedAt)))}, ${fmtTime(new Date(t.completedAt).toTimeString().slice(0, 5))}</span>` : "")
+    : `<span class="due ${isOverdue(t) ? "late" : ""}">${dueLabel(t)}</span>`;
+  const btn = !can ? "" : isDone(t)
+    ? `<button class="btn link sm" data-act="reopen" data-id="${t.id}">Undo · mark as pending</button>`
+    : `<button class="btn primary sm done-btn" data-act="complete" data-id="${t.id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Mark complete</button>`;
+  return `<div class="status">${chip}${when}${btn}</div>`;
 }
 function renderTasks() {
   const list = taskList(); renderKpis(list);
   let rows = list;
-  if (S.status === "pending") rows = list.filter(t => t.status !== "ontime" && t.status !== "delayed");
+  if (S.status === "pending") rows = list.filter(t => !isDone(t) && !isOverdue(t));
+  else if (S.status === "overdue") rows = list.filter(isOverdue);
+  else if (S.status === "assigned") rows = list.filter(t => t.kind === "assigned");
   else if (S.status === "ontime" || S.status === "delayed") rows = list.filter(t => t.status === S.status);
   else if (S.status === "unreviewed") rows = list.filter(needsReview);
   const body = $("#taskBody");
-  if (!rows.length) { body.innerHTML = `<tr><td colspan="5"><div class="empty-state"><b>No tasks for this ${S.range}</b>Recurring tasks appear automatically. Use “Add a one-off task” for anything else.</div></td></tr>`; return; }
+  if (!rows.length) { body.innerHTML = `<tr><td colspan="5"><div class="empty-state"><b>No tasks for this ${S.range}</b>Recurring tasks appear automatically, and assigned tasks show here until they’re completed.</div></td></tr>`; return; }
   body.innerHTML = rows.map(t => {
     const p = P(t.member), upd = canUpdate(t.member), mng = canManage(t.member) && t.member !== S.me, r = rev(t.id);
     const freq = t.freq ? ` <span class="cat">${t.recId ? "↻ " : ""}${t.freq === "daily" ? "Daily" : t.freq === "weekly" ? "Weekly" : "Monthly"}${t.due && t.due !== t.date ? ` · due ${fmtDate(t.due)}` : ""}</span>` : "";
     const canDel = canManage(t.member) && (t.member !== S.me || S.isAdmin) || (t.member === S.me && t.createdBy === S.me);
     const del = canDel ? `<button class="btn ghost sm" data-act="del" data-id="${t.id}">${S.confirmDel === t.id ? "Confirm" : "Delete"}</button>` : "";
-    return `<tr>
+    const from = t.kind === "assigned" ? `<span class="cat assigned">Assigned${t.createdBy && t.createdBy !== t.member ? " by " + esc(P(t.createdBy).name.split(" ")[0]) : ""}</span>` : "";
+    return `<tr class="${isDone(t) ? "is-done" : ""}">
       <td>${personCell(p.name, p.role || LEVELS[p.type]?.label || "")}</td>
       <td>${mng ? `<textarea class="titleEdit" data-f="title" data-id="${t.id}" rows="2" maxlength="300">${esc(t.title)}</textarea>` : `<div class="ttl">${esc(t.title)}</div>`}
-        <div class="meta"><span class="cat when">${fmtDate(t.date)}</span><span class="cat">${esc(t.category || "Other")}</span>${freq}${del}</div></td>
+        <div class="meta"><span class="cat when">${fmtDate(t.date)}</span>${from}<span class="cat">${esc(t.category || "Other")}</span>${freq}${del}</div></td>
       <td>${statusCell(t, upd)}</td>
-      <td>${upd ? `<textarea data-f="reason" data-id="${t.id}" rows="2" maxlength="800" placeholder="${t.status === "delayed" || isOverdue(t) ? "Why was it delayed or missed?" : "Result, blockers or notes"}">${esc(t.reason || "")}</textarea>` : `<div class="ro ${t.reason ? "" : "empty"}">${t.reason ? esc(t.reason) : "No note"}</div>`}</td>
+      <td>${upd ? `<textarea data-f="reason" data-id="${t.id}" rows="2" maxlength="800" placeholder="${t.status === "delayed" || isOverdue(t) ? "Why was it late? (required for late tasks)" : "Result, blockers or notes"}">${esc(t.reason || "")}</textarea>` : `<div class="ro ${t.reason ? "" : "empty"}">${t.reason ? esc(t.reason) : "No note"}</div>`}</td>
       <td>${mng ? `<div class="review"><label class="rate"><input type="number" min="1" max="10" step="0.5" data-r="rating" data-id="${t.id}" value="${r.rating ?? ""}" placeholder="–"><span>/ 10</span></label><textarea data-r="comment" data-id="${t.id}" rows="2" maxlength="600" placeholder="Your comment">${esc(r.comment || "")}</textarea></div>`
         : `<div class="review"><div><span class="rbig">${typeof r.rating === "number" ? r.rating : "–"}</span> <span class="hint">/ 10</span></div><div class="ro ${r.comment ? "" : "empty"}">${r.comment ? esc(r.comment) : "Not reviewed yet"}</div></div>`}</td></tr>`;
   }).join("");
 }
 $("#taskBody").addEventListener("click", async e => {
-  const b = e.target.closest("[data-act]"); if (!b) return; const id = b.dataset.id, t = S.tasks.get(id); if (!t) return;
-  if (b.dataset.act === "status" && canUpdate(t.member)) {
-    const next = t.status === b.dataset.v ? "pending" : b.dataset.v;
-    try { await guard(updateDoc(doc(db, "tasks", id), { status: next, updatedAt: now(), ...(next !== "delayed" ? { delayDays: null } : {}) })); } catch (err) {}
+  const b = e.target.closest("[data-act]"); if (!b) return; const id = b.dataset.id, t = S.tasks.get(id) || S.openTasks.get(id); if (!t) return;
+  if (b.dataset.act === "complete" && canUpdate(t.member)) {
+    const lateMs = Date.now() - new Date(dueAt(t)).getTime(), late = lateMs > 60000;
+    const upd = { status: late ? "delayed" : "ontime", completedAt: now(), lateMins: late ? Math.round(lateMs / 60000) : null, delayDays: late ? Math.ceil(lateMs / 86400000) : null, updatedAt: now() };
+    if (t.kind === "assigned") upd.open = false;
+    try { await guard(updateDoc(doc(db, "tasks", id), upd)); toast(late ? "Marked complete, " + lateText(upd.lateMins) + " late. Please add the reason." : "Marked complete on time."); } catch (err) {}
+  } else if (b.dataset.act === "reopen" && canUpdate(t.member)) {
+    const upd = { status: "pending", completedAt: null, lateMins: null, delayDays: null, updatedAt: now() };
+    if (t.kind === "assigned") upd.open = true;
+    try { await guard(updateDoc(doc(db, "tasks", id), upd)); } catch (err) {}
   } else if (b.dataset.act === "del") {
     if (S.confirmDel !== id) { S.confirmDel = id; render(); setTimeout(() => { if (S.confirmDel === id) { S.confirmDel = null; render(); } }, 4000); return; }
     S.confirmDel = null; try { await guard(deleteDoc(doc(db, "tasks", id))); } catch (err) {}
   }
 });
 $("#taskBody").addEventListener("change", async e => {
-  const el = e.target, id = el.dataset.id; if (!id) return; const t = S.tasks.get(id); if (!t) return;
+  const el = e.target, id = el.dataset.id; if (!id) return; const t = S.tasks.get(id) || S.openTasks.get(id); if (!t) return;
   if (el.dataset.f) {
     const f = el.dataset.f; let v = el.value;
     if (f === "delayDays") v = v === "" ? null : Math.max(0, Math.round(+v)); else v = v.trim();
@@ -368,10 +398,12 @@ $("#taskBody").addEventListener("change", async e => {
   }
 });
 $("#addForm").addEventListener("submit", async e => {
-  e.preventDefault(); const title = $("#aTitle").value.trim(), date = $("#aDate").value, m = $("#aMember").value; if (!title || !date || !m) return;
+  e.preventDefault(); const title = $("#aTitle").value.trim(), due = $("#aDate").value, m = $("#aMember").value, dueTime = $("#aTime").value || null; if (!title || !due || !m) return;
+  const today = todayISO(), date = due < today ? due : today;
   $("#aSubmit").disabled = true;
-  try { await guard(addDoc(collection(db, "tasks"), { date, due: date, month: date.slice(0, 7), q: qOf(date), member: m, manager: P(m).manager ?? null, title, category: $("#aCat").value, status: "pending", reason: "", delayDays: null, createdBy: S.me, createdAt: now(), updatedAt: now() }));
-    $("#aTitle").value = ""; toast("Task added for " + P(m).name + " on " + fmtDate(date) + "."); } catch (err) {}
+  try { await guard(addDoc(collection(db, "tasks"), { kind: "assigned", open: true, date, due, dueTime, month: date.slice(0, 7), q: qOf(date), member: m, manager: P(m).manager ?? null, title, category: $("#aCat").value,
+      status: "pending", reason: "", delayDays: null, lateMins: null, completedAt: null, createdBy: S.me, createdAt: now(), updatedAt: now() }));
+    $("#aTitle").value = ""; $("#aTime").value = ""; toast((m === S.me ? "Task added" : "Task assigned to " + P(m).name) + ", due " + fmtDate(due) + (dueTime ? " at " + fmtTime(dueTime) : "") + "."); } catch (err) {}
   $("#aSubmit").disabled = false;
 });
 
@@ -580,20 +612,44 @@ async function runImport(file, say) {
   } catch (e) { say("Import stopped: " + e.message + ". Check that your email is in ownerEmails() in the security rules."); }
 }
 
+/* ---------------- preview as another person (admin only) ---------------- */
+function resetDataSubs() {
+  [S.taskSubs, S.rSubs, S.mSubs, S.openSubs].forEach(m => { m.forEach(s => s.unsub()); m.clear(); });
+  S.tasks.clear(); S.reviews.clear(); S.metrics.clear(); S.openTasks.clear();
+}
+function setPreview(k) {
+  const real = S.realMe || S.me;
+  S.realMe = real; S.me = k; S.preview = k !== real;
+  if (!S.preview) S.realMe = null;
+  S.isAdmin = !!P(S.me).admin; $("#teamTab").hidden = !S.isAdmin; if (S.tab === "team" && !S.isAdmin) S.tab = "tasks";
+  S.member = "all"; S.mMember = S.me; S.qMember = null;
+  document.body.classList.toggle("previewing", S.preview);
+  const bar = $("#previewBar"); bar.hidden = !S.preview;
+  if (S.preview) { const p = P(k); bar.innerHTML = `<span>Previewing as ${esc(p.name)} (${esc(p.role || LEVELS[p.type]?.label || "")}). This is exactly what they see. Read-only.</span><button class="btn sm" id="exitPreview">Exit preview</button>`; }
+  resetDataSubs(); fillSelects(); syncSubs(); render();
+}
+$("#viewAs").addEventListener("change", e => setPreview(e.target.value));
+$("#previewBar").addEventListener("click", e => { if (e.target.closest("#exitPreview")) setPreview(S.realMe || S.me); });
+
 /* ---------------- shared controls ---------------- */
 function fillSelects() {
   const vis = taskKeys();
-  const filt = [`<option value="all">${S.isAdmin ? "Everyone" : "Me and my team"}</option>`];
+  const filt = [`<option value="all">${S.isAdmin ? "Everyone" : reportsOf(S.me).length ? "Me and my team" : "My tasks"}</option>`];
   if (!S.isAdmin && reportsOf(S.me).length) filt.push(`<option value="team">My team only</option>`);
   if (S.isAdmin) Object.entries(LEVELS).filter(([k]) => k !== "head").forEach(([k, l]) => filt.push(`<option value="lvl:${k}">${esc(l.plural)}</option>`));
   vis.forEach(k => filt.push(`<option value="${k}">${esc(P(k).name)}</option>`));
   const keep = S.member; $("#memberFilter").innerHTML = filt.join(""); $("#memberFilter").value = keep; if ($("#memberFilter").value !== keep) { S.member = "all"; $("#memberFilter").value = "all"; }
-  const addable = S.isAdmin ? vis : [S.me, ...reportsOf(S.me)];
-  $("#aMember").innerHTML = addable.map(k => `<option value="${k}">${esc(P(k).name)}${k === S.me ? " (me)" : ""}</option>`).join("");
+  const addable = S.isAdmin ? vis.filter(k => k !== S.me) : reportsOf(S.me);
+  addable.push(S.me);
+  $("#aMember").innerHTML = addable.map(k => `<option value="${k}">${esc(P(k).name)}${k === S.me ? " (myself)" : ""}</option>`).join("");
+  $("#addTitle").textContent = addable.length > 1 ? "Assign a task" : "Add a task for myself"; $("#aSubmit").textContent = addable.length > 1 ? "Assign task" : "Add task";
+  const realK = S.realMe || S.me, realAdmin = !!P(realK).admin;
+  $("#viewAsWrap").hidden = !realAdmin;
+  if (realAdmin) $("#viewAs").innerHTML = `<option value="${realK}">Myself (admin)</option>` + sortedKeys([...S.people.keys()].filter(k => k !== realK && P(k).active !== false)).map(k => `<option value="${k}" ${k === S.me ? "selected" : ""}>${esc(P(k).name)} · ${esc(P(k).role || LEVELS[P(k).type]?.label || "")}</option>`).join("");
   $("#mMember").innerHTML = visibleKeys().map(k => `<option value="${k}">${esc(P(k).name)}</option>`).join(""); $("#mMember").value = S.mMember;
   $("#aCat").innerHTML = CATS.map(c => `<option>${c}</option>`).join(""); $("#rCat").innerHTML = $("#aCat").innerHTML;
   $("#rWeekday").innerHTML = [1, 2, 3, 4, 5, 6, 0].map(d => `<option value="${d}">${DAYS_LONG[d]}</option>`).join("");
-  if (!$("#rStart").value) $("#rStart").value = todayISO(); if (!$("#aDate").value) $("#aDate").value = S.date;
+  if (!$("#rStart").value) $("#rStart").value = todayISO(); if (!$("#aDate").value) $("#aDate").value = todayISO();
   const p = P(S.me); $("#whoName").innerHTML = `${avatar(p.name)}<div class="txt" style="min-width:0"><div class="nm">${esc(p.name)}</div><div class="rl">${esc(S.isAdmin ? "Admin" : (p.role || LEVELS[p.type]?.label || ""))}</div></div>`;
   syncRForm();
 }
@@ -618,4 +674,6 @@ function render() {
   $("#dateIn").value = S.date; $("#mMonth").value = S.mMonth;
   document.querySelectorAll("#rangeSeg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.range === S.range));
   if (S.tab === "tasks") renderTasks(); else if (S.tab === "recurring") renderRecurring(); else if (S.tab === "metrics") renderMetrics(); else if (S.tab === "quarter") renderQuarter(); else if (S.isAdmin) renderTeam();
+  if (!S.preview) document.querySelectorAll("#addForm :is(input,select), #rForm :is(input,select), #mAdd").forEach(el => el.disabled = false);
+  if (S.preview) document.querySelectorAll("#taskBody :is(input,textarea,button), #rBody :is(input,textarea,button), #mBody :is(input,button), #mReview :is(input,textarea), #qDetail :is(input,textarea), #addForm :is(input,select,button), #rForm :is(input,select,button), #workdays button, #mAdd").forEach(el => el.disabled = true);
 }
