@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=10">
+<link rel="stylesheet" href="styles.css?v=11">
 </head>
 <body>
 
@@ -57,6 +57,8 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-6"/></svg><span>Monthly metrics</span></button>
       <button class="tab" data-tab="quarter" aria-selected="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 6.5 7 .9-5 4.8 1.3 7-6.3-3.5-6.3 3.5L7 14.2 2 9.4l7-.9z"/></svg><span>Quarter &amp; year</span></button>
+      <button class="tab" data-tab="appraisal" aria-selected="false" hidden id="apprTab">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg><span>Appraisals</span></button>
       <button class="tab" data-tab="team" aria-selected="false" hidden id="teamTab">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9"/><path d="M16 3.1a4 4 0 0 1 0 7.8"/></svg><span>Team &amp; logins</span></button>
     </nav>
@@ -216,6 +218,37 @@
       <div id="qDetail"></div>
     </section>
 
+    <!-- APPRAISALS -->
+    <section id="v-appraisal" class="view" hidden>
+      <header class="pageHead">
+        <div><p class="eyebrow">For Zoho</p><h1>Appraisals</h1></div>
+        <div class="toolbar" style="flex-wrap:wrap">
+          <label class="field inline"><span>Quarter</span><select id="aQ"></select></label>
+          <label class="field inline"><span>Employee</span><select id="apMember"></select></label>
+          <button class="btn ghost" id="aRefresh" type="button" title="Re-read the latest data">Refresh data</button>
+        </div>
+      </header>
+      <div class="card">
+        <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px"><div><h2>Export for Zoho</h2><p class="hint">Excel follows the Zoho order: KRA → goal → data → rating → comment, then competencies and the final score. PDF opens the print window; choose “Save as PDF”.</p></div>
+        <div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn primary sm" id="aXlsx" type="button">Excel: this employee</button><button class="btn sm" id="aXlsxAll" type="button">Excel: my whole team</button><button class="btn sm" id="aPdf" type="button">PDF: this employee</button><button class="btn ghost sm" id="aPdfAll" type="button">PDF: whole team</button></div></div>
+      </div>
+      <div class="card">
+        <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px"><div><h2>KRAs &amp; weightages</h2><p class="hint" id="aKraNote"></p></div>
+          <div class="row" id="aKraTools" style="flex-wrap:wrap;gap:8px">
+            <button class="btn primary sm" id="aLoadDefault" type="button" hidden>Load from Q3 Zoho appraisal</button>
+            <button class="btn sm" id="aStarter" type="button" hidden>Use starter KRAs for sales executives</button>
+            <select id="aCopyFrom" class="sm"></select>
+            <button class="btn sm" id="aKraTpl" type="button">Download KRA template</button>
+            <label class="hint" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="aTplScope"> whole team</label>
+            <label class="btn sm">Upload KRAs<input type="file" id="aKraFile" accept=".xlsx,.xls,.csv" hidden></label>
+            <button class="btn ghost sm" id="aAddKra" type="button">+ Add KRA</button>
+          </div></div>
+        <div class="scrollx live"><table class="kraTable" style="min-width:980px"><thead><tr><th>KRA and description</th><th style="width:90px">Weightage %</th><th style="width:250px">Data source</th><th style="width:250px">Goals</th><th style="width:50px"></th></tr></thead><tbody id="aKraBody"></tbody></table></div>
+      </div>
+      <div id="aOut" class="live"></div>
+      <div class="card" id="aRules" hidden><h2>Scoring rules</h2><p class="hint">How the tracker turns data into ratings. Only you can change these.</p><div id="aRulesBody" class="live"></div></div>
+    </section>
+
     <!-- TEAM (admin) -->
     <section id="v-team" class="view" hidden>
       <header class="pageHead"><div><p class="eyebrow">Admin</p><h1>Team &amp; logins</h1></div></header>
@@ -254,11 +287,13 @@
   </main>
 </div>
 
+<div id="printArea" aria-hidden="true"></div>
+
 <div id="setupView" class="auth single" hidden>
   <section class="authForm"><div class="loginCard" id="setupCard"></div></section>
 </div>
 
 <div class="toast" id="toast" hidden></div>
-<script type="module" src="app.js?v=10"></script>
+<script type="module" src="app.js?v=11"></script>
 </body>
 </html>

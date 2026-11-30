@@ -350,3 +350,42 @@ table.targets td:first-child{font-weight:700;color:var(--ink);white-space:nowrap
 .rbig.sm{font-size:22px}
 table.trend .ach{min-width:140px}
 #qSel optgroup{font-weight:600}
+
+/* appraisals */
+.kraTable td{vertical-align:top}
+.kraTable input[type=text],.kraTable textarea,.kraTable select{width:100%;margin-bottom:6px}
+.kraTable input[type=number]{width:80px}
+.aHeadCard .aTop{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-start}
+.aScore{display:flex;gap:10px;flex-wrap:wrap}
+.aScore>div{border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-width:120px;display:flex;flex-direction:column;gap:2px}
+.aScore span{font-size:12px;color:var(--muted)}
+.aScore b{font-size:24px;font-family:"JetBrains Mono",monospace}
+.aScore .fin{background:var(--accent-soft,#EEF0FF);border-color:transparent}
+.aScore em{font-style:normal;font-weight:600;color:var(--accent,#5B5BF0)}
+.aKra{border-top:1px solid var(--line);padding-top:14px;margin-top:14px}
+.aKra:first-of-type{border-top:0;margin-top:4px}
+.aKraHead{display:flex;justify-content:space-between;gap:16px}
+.aKraHead h3{margin:0 0 4px}
+.aW{display:flex;flex-direction:column;align-items:flex-end;font-size:12px;color:var(--muted);white-space:nowrap}
+.aW b{font-size:18px;color:var(--ink,inherit)}
+.aW.sm{flex-direction:row;gap:6px;align-items:center}
+.aW.sm b{font-size:13px}
+.aGoal{background:var(--bg-soft,rgba(127,127,127,.06));border-radius:12px;padding:12px 14px;margin:10px 0}
+.aGoalHead{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:6px}
+.aEv{white-space:pre-wrap;font-family:"JetBrains Mono",monospace;font-size:12px;line-height:1.55;margin:6px 0 10px;color:inherit;background:transparent;border:0;padding:0;overflow-x:auto}
+.aRate{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+.aSug{font-size:13px;min-width:220px;padding-bottom:8px}
+.aSug b{font-size:16px}
+.aRate .field.grow{flex:1;min-width:260px}
+.aRate textarea{width:100%}
+.aFinal{font-size:13px}
+ul.rules{margin:10px 0 0;padding-left:18px;display:grid;gap:6px}
+#printArea{display:none}
+@media print{
+  body.printing > *:not(#printArea){display:none !important}
+  body.printing #printArea{display:block;color:#000;background:#fff}
+  body.printing .pSheet{page-break-after:always}
+  body.printing .card{box-shadow:none;border:1px solid #ddd;break-inside:auto}
+  body.printing .aGoal{break-inside:auto;background:#f6f7fb}
+  body.printing .aGoalHead,body.printing .aRate{break-inside:avoid}
+}

@@ -179,6 +179,7 @@ function stopAll() {
   S.rSubs.forEach(s => s.unsub()); S.rSubs.clear(); S.mSubs.forEach(s => s.unsub()); S.mSubs.clear();
   S.openSubs.forEach(s => s.unsub()); S.openSubs.clear(); S.openTasks.clear(); S.preview = false; S.realMe = null; document.body.classList.remove("previewing");
   S.sumSubs.forEach(s => s.unsub()); S.sumSubs.clear(); S.summaries.clear(); summaryRun = false;
+  (S.aUnsubs || []).forEach(u => u()); S.aUnsubs = []; S.aMember = null; S.aKras = null; S.aDoc = null; if (S.aCache) S.aCache.clear();
   S.tasks.clear(); S.reviews.clear(); S.metrics.clear(); S.gen.clear(); S.recurring.clear(); S.people.clear();
   Object.keys(S.loaded).forEach(k => S.loaded[k] = false);
 }
@@ -645,28 +646,31 @@ function hasSummaryMonth(m) {
   return m < todayISO().slice(0, 7) || localDay(b) === todayISO();
 }
 function summarizeMonth(m, tasks, taskRevs, monthRevs) {
-  const today = todayISO(), by = new Map(), get = k => { if (!by.has(k)) by.set(k, { tasks: 0, ontime: 0, delayed: 0, overdue: 0, pending: 0, assigned: 0, rated: 0, ratingSum: 0, lateMins: 0, proofMissing: 0, issues: 0, missed: [] }); return by.get(k); };
+  const today = todayISO(), by = new Map(), get = k => { if (!by.has(k)) by.set(k, { tasks: 0, ontime: 0, delayed: 0, overdue: 0, pending: 0, assigned: 0, own: 0, rated: 0, ratingSum: 0, lateMins: 0, proofMissing: 0, issues: 0, missed: [], byCat: {} }); return by.get(k); };
   for (const t of tasks) {
     if (!t.member || !t.date || t.date > today) continue; const x = get(t.member);
-    x.tasks++; if (t.kind === "assigned") x.assigned++;
-    if (t.status === "ontime") x.ontime++; else if (t.status === "delayed") { x.delayed++; x.lateMins += +t.lateMins || 0; } else if (isOverdue(t)) x.overdue++; else x.pending++;
-    const r = taskRevs.get(t.id); if (r && typeof r.rating === "number") { x.rated++; x.ratingSum += r.rating; }
-    if (isDone(t) && t.proof && !t.proofNote) x.proofMissing++;
-    if (t.verified === "issue") x.issues++;
+    const cat = t.category || "Other", c = x.byCat[cat] || (x.byCat[cat] = { tasks: 0, ontime: 0, delayed: 0, overdue: 0, rated: 0, ratingSum: 0, proofMissing: 0, issues: 0 });
+    x.tasks++; c.tasks++; if (t.kind === "assigned") x.assigned++; if (!t.recId && t.kind !== "assigned" && t.createdBy === t.member) x.own++;
+    if (t.status === "ontime") { x.ontime++; c.ontime++; } else if (t.status === "delayed") { x.delayed++; c.delayed++; x.lateMins += +t.lateMins || 0; } else if (isOverdue(t)) { x.overdue++; c.overdue++; } else x.pending++;
+    const r = taskRevs.get(t.id); if (r && typeof r.rating === "number") { x.rated++; x.ratingSum += r.rating; c.rated++; c.ratingSum += r.rating; }
+    if (isDone(t) && t.proof && !t.proofNote) { x.proofMissing++; c.proofMissing++; }
+    if (t.verified === "issue") { x.issues++; c.issues++; }
     if ((t.status === "delayed" || isOverdue(t)) && x.missed.length < 80) x.missed.push({ t: String(t.title || "").slice(0, 100), d: t.date, s: t.status === "delayed" ? "delayed" : "overdue", r: String(t.reason || "").slice(0, 140) });
   }
   for (const r of monthRevs) if (r.member) { const x = get(r.member); if (typeof r.rating === "number") x.monthRating = r.rating; if (r.comment) x.monthComment = String(r.comment).slice(0, 400); }
   return by;
 }
-let summaryRun = false;
+let summaryRun = false; const SUMMARY_VER = 2;
 async function maybeBuildSummaries(force) {
   if (!S.isAdmin || S.preview || !S.loaded.people || !S.loaded.settings || (summaryRun && !force)) return; summaryRun = true;
-  const cur = todayISO().slice(0, 7), done = S.settings.summarized || {}, todo = [];
+  const cur = todayISO().slice(0, 7), done = S.settings.summarized || {}, todo = [], old = (S.settings.summaryVer || 0) < SUMMARY_VER;
   for (let m = DATA_START; m <= cur; m = nextMonth(m)) {
     const b = done[m], settle = addDays(nextMonth(m) + "-01", 10); // closed months keep refreshing for 10 days, for late ratings
-    if (force === m || !b || (localDay(b) < todayISO() && (m === cur || localDay(b) <= settle))) todo.push(m);
+    if (old || force === m || !b || (localDay(b) < todayISO() && (m === cur || localDay(b) <= settle))) todo.push(m);
   }
-  for (const m of todo) { try { await buildSummary(m); } catch (e) { console.warn("summary", m, e); banner("Couldn't build the " + monthName(m) + " summary: " + e.message); break; } }
+  let ok = true;
+  for (const m of todo) { try { await buildSummary(m); } catch (e) { ok = false; console.warn("summary", m, e); banner("Couldn't build the " + monthName(m) + " summary: " + e.message); break; } }
+  if (ok && old) { try { await setDoc(doc(db, "settings", "main"), { summaryVer: SUMMARY_VER }, { merge: true }); } catch (e) {} }
 }
 async function buildSummary(m) {
   const [ts, tr, mr] = await Promise.all([
@@ -853,7 +857,7 @@ async function maybeSyncLines() {
 }
 async function relinkMember(k) {
   const ms = managersOf(k); let total = 0;
-  for (const coll of ["tasks", "reviews", "metrics", "gen", "recurring"]) {
+  for (const coll of ["tasks", "reviews", "metrics", "gen", "recurring", "summary", "kras", "appraisal"]) {
     const snap = await getDocs(query(collection(db, coll), where("member", "==", k)));
     let batch = writeBatch(db), n = 0;
     for (const d of snap.docs) {
@@ -955,9 +959,9 @@ async function saveTargets(m, cells) {
   return [...byDoc.values()].reduce((a, x) => a + Object.keys(x.cells).length, 0);
 }
 /* Month-to-date = the latest "1st of month to X" upload plus any single days after it; otherwise all single-day uploads. */
-function monthAgg() {
-  const docs = [...S.sales.entries()].map(([id, d]) => ({ id, ...d }));
-  const mtd = docs.filter(d => d.from === S.sMonth + "-01").sort((a, b) => b.to.localeCompare(a.to))[0];
+function monthAgg(src, month) {
+  const sm = month || S.sMonth, docs = src || [...S.sales.entries()].map(([id, d]) => ({ id, ...d }));
+  const mtd = docs.filter(d => d.from === sm + "-01").sort((a, b) => b.to.localeCompare(a.to))[0];
   const use = new Map(); if (mtd) use.set(mtd.id, mtd);
   docs.filter(d => d.from === d.to && (!mtd || d.from > mtd.to)).forEach(d => use.set(d.id, d));
   const lines = new Map(), products = new Map(); let to = null, last = null;
@@ -970,26 +974,26 @@ function monthAgg() {
   const covered = mtd ? +mtd.to.slice(8) + [...use.values()].filter(d => d !== mtd).length : use.size;
   return { lines, products, to, last, uploads: use.size, covered };
 }
-function visibleOwners() {
-  const t = P(S.me).type;
-  if (S.isAdmin || t === "head" || t === "ppc" || t === "ppcexec") return null; // all
-  if (t === "pm") return new Set([S.me]);
-  const out = new Set(); for (const it of salesScopeItems()) out.add(it.pm);
-  if (!out.size) { let x = S.me, i = 0; while (x && i < 4) { if (P(x).type === "pm") { out.add(x); break; } x = P(x).manager; i++; } }
+function visibleOwners(me = S.me, adminView = S.isAdmin) {
+  const t = P(me).type;
+  if (adminView || t === "head" || t === "ppc" || t === "ppcexec") return null; // all
+  if (t === "pm") return new Set([me]);
+  const out = new Set(); for (const it of salesScopeItems(me)) out.add(it.pm);
+  if (!out.size) { let x = me, i = 0; while (x && i < 4) { if (P(x).type === "pm") { out.add(x); break; } x = P(x).manager; i++; } }
   return out;
 }
 /* Sales executives and team leads see only the channels and product lines they handle (their own + their team's). */
-function salesScopeItems() {
-  const ks = [S.me, ...descendantsOf(S.me)], out = [];
+function salesScopeItems(me = S.me, withTeam = true) {
+  const ks = withTeam ? [me, ...descendantsOf(me)] : [me], out = [];
   for (const k of ks) for (const it of (P(k).scope || [])) out.push(it);
   return out;
 }
-function salesFilter() {
-  const t = P(S.me).type;
-  if (S.isAdmin || t === "head" || t === "ppc" || t === "ppcexec") return null;
-  if (t === "pm") return (c) => ownerOf(c) === S.me;
-  const items = salesScopeItems();
-  if (!items.length) { const vis = visibleOwners(); return c => vis.has(ownerOf(c)); }
+function salesFilter(me = S.me, adminView = S.isAdmin, withTeam = true) {
+  const t = P(me).type;
+  if (adminView || t === "head" || t === "ppc" || t === "ppcexec") return null;
+  if (t === "pm") return (c) => ownerOf(c) === me;
+  const items = salesScopeItems(me, withTeam);
+  if (!items.length) { const vis = visibleOwners(me, false); return c => vis.has(ownerOf(c)); }
   return (c, ch) => items.some(it => (!ch || it.ch === ch) && ownerOf(c) === it.pm && (it.lines === "all" || (Array.isArray(it.lines) && it.lines.includes(c))));
 }
 function allCategories(agg) {
@@ -1194,7 +1198,7 @@ function setPreview(k) {
   S.realMe = real; S.me = k; S.preview = k !== real;
   if (!S.preview) S.realMe = null;
   S.isAdmin = !!P(S.me).admin; $("#teamTab").hidden = !S.isAdmin; if (S.tab === "team" && !S.isAdmin) S.tab = "tasks";
-  S.member = "all"; S.mMember = S.me; S.qMember = null;
+  S.member = "all"; S.mMember = S.me; S.qMember = null; S.aMember = null;
   document.body.classList.toggle("previewing", S.preview);
   const bar = $("#previewBar"); bar.hidden = !S.preview;
   if (S.preview) { const p = P(k); bar.innerHTML = `<span>Previewing as ${esc(p.name)} (${esc(p.role || LEVELS[p.type]?.label || "")}). This is exactly what they see. Read-only.</span><button class="btn sm" id="exitPreview">Exit preview</button>`; }
@@ -1236,17 +1240,502 @@ $("#statusFilter").addEventListener("change", e => { S.status = e.target.value; 
 
 /* Don't redraw a table while someone is typing in it. */
 let pending = false;
-const editing = () => { const a = document.activeElement; return a && a.matches && a.matches("textarea,input[type=text],input[type=number]") && a.closest(".live,#taskBody,#mBody,#rBody,#pBody,#qDetail,#mReview"); };
+const editing = () => { const a = document.activeElement; return a && a.matches && a.matches("textarea,input[type=text],input[type=number]") && a.closest(".live,#taskBody,#mBody,#rBody,#pBody,#qDetail,#mReview,#aOut,#aKraBody"); };
 document.addEventListener("focusout", () => setTimeout(() => { if (pending && !editing()) { pending = false; render(); } }, 0));
 function render() {
   if (!S.loaded.people) return;
   if (editing()) { pending = true; return; }
   document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === S.tab));
-  ["tasks", "recurring", "sales", "metrics", "quarter", "team"].forEach(t => $("#v-" + t).hidden = S.tab !== t);
+  ["tasks", "recurring", "sales", "metrics", "quarter", "appraisal", "team"].forEach(t => $("#v-" + t).hidden = S.tab !== t);
+  $("#apprTab").hidden = !canAppraise(); if (S.tab === "appraisal" && !canAppraise()) S.tab = "tasks";
   $("#sMonth").value = S.sMonth;
   $("#dateIn").value = S.date; $("#mMonth").value = S.mMonth;
   document.querySelectorAll("#rangeSeg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.range === S.range));
-  if (S.tab === "tasks") renderTasks(); else if (S.tab === "recurring") renderRecurring(); else if (S.tab === "sales") renderSales(); else if (S.tab === "metrics") renderMetrics(); else if (S.tab === "quarter") renderQuarter(); else if (S.isAdmin) renderTeam();
+  if (S.tab === "tasks") renderTasks(); else if (S.tab === "recurring") renderRecurring(); else if (S.tab === "sales") renderSales(); else if (S.tab === "metrics") renderMetrics(); else if (S.tab === "quarter") renderQuarter(); else if (S.tab === "appraisal") renderAppraisal(); else if (S.isAdmin) renderTeam();
   if (!S.preview) document.querySelectorAll("#addForm :is(input,select), #rForm :is(input,select), #mAdd").forEach(el => el.disabled = false);
   if (S.preview) document.querySelectorAll("#taskBody :is(input,textarea,button), #rBody :is(input,textarea,button), #mBody :is(input,button), #mReview :is(input,textarea), #qDetail :is(input,textarea), #addForm :is(input,select,button), #rForm :is(input,select,button), #workdays button, #mAdd").forEach(el => el.disabled = true);
 }
+
+
+/* =====================================================================================
+   APPRAISALS — data-based KRA and competency ratings, laid out like the Zoho appraisal.
+   KRAs per person live in kras/{member}; manager edits for a quarter in appraisal/{q}__{member}.
+   ===================================================================================== */
+const SOURCES = {
+  sales:        { label: "Sales vs target (Whatsales)" },
+  sales_plus:   { label: "Sales vs target + margin + TACoS" },
+  tacos:        { label: "TACoS (Whatsales)" },
+  margin:       { label: "Margin after VAT (Whatsales)" },
+  margin_tacos: { label: "Margin and TACoS (Whatsales)" },
+  ranking:      { label: "Listing ranking tasks + ranking metrics", cats: ["Listing ranking"] },
+  account:      { label: "Catalog, account health and inventory tasks", cats: ["Catalog / listings", "Account health", "Inventory / FBA"] },
+  ppc:          { label: "PPC tasks", cats: ["PPC / TACoS"] },
+  reporting:    { label: "Reporting and meeting tasks", cats: ["Reporting / meetings"] },
+  launch:       { label: "Launch, new channel and research tasks", cats: ["Launch / new channel", "Product research"] },
+  deals:        { label: "Deals and events tasks", cats: ["Deals / events"] },
+  margin_tasks: { label: "Margin and pricing tasks", cats: ["Margin / pricing"] },
+  all_tasks:    { label: "All tasks (on time, quality, ratings)", cats: null },
+  manual:       { label: "Manual (manager rates)" }
+};
+const GOAL_MODES = { monthly: "One goal per month", monthly_q: "One per month + quarter total", single: "One goal for the quarter", none: "No goals (rate the KRA)", custom: "Fixed goals (list below)" };
+const COMPETENCIES = [
+  { name: "Team Work, Attitude & Relationship Management", w: 20, key: "team", desc: "Teamwork: works for common team objectives, respects and helps others. Attitude: positive towards team members and stakeholders. Relationship management: easy to interact with; builds relationships inside and outside the unit." },
+  { name: "Equity, Respect, and Emotional Maturity", w: 20, key: "equity", desc: "Exhibits impartiality in delivering the job. Balanced and mature in outlook and remains cool under pressure in difficult situations." },
+  { name: "Initiative, Drive and ownership", w: 20, key: "initiative", desc: "Proactive self-starter. Brings new ideas, takes initiative, takes charge of own assignments to achieve targets, reliable, follows deadlines." },
+  { name: "Communication Skills", w: 20, key: "comm", desc: "Good verbal and written communication. Writes emails and reports quickly and simply, focuses on key points, avoids small mistakes, presents well." },
+  { name: "Attendance", w: 20, key: "attendance", desc: "Maintain attendance record." }
+];
+const PM_DESC = {
+  sales: "Monitor and ensure that product sales meet or exceed the defined targets, driving revenue growth through strategic optimizations.",
+  rank: "Optimize product listings to improve visibility and organic rankings, ensuring listings perform well in search results.",
+  acct: "Regularly audit and update listings, manage inventory, handle customer queries, work on new product launches, and ensure account health metrics are maintained.",
+  margin: "Focus on maintaining profitability by ensuring good sourcing, improving conversion rates, and coordinating with the PPC team to check the total advertising cost of sales (TACoS).",
+  report: "Provide detailed reports on sales performance, ranking improvements, ad spend and key metrics. Weekly meetings with the head, monthly management updates and quarter closing meetings."
+};
+const kra = (id, name, w, source, goal, extra = {}) => ({ id, name, w, source, goal: goal || name, mode: "monthly", desc: "", ...extra });
+/* Taken from the Q3 2026 Zoho appraisals. Edit or replace in the tracker at any time. */
+const DEFAULT_KRAS = {
+  sana: [kra("k1", "Sales/Revenue Target", 40, "sales", "Sales/Revenue Target", { desc: PM_DESC.sales }), kra("k2", "Listing Rankings", 25, "ranking", "Listing Rankings", { desc: PM_DESC.rank }),
+    kra("k3", "Account Maintenance/ Store Handling", 20, "account", "Account Maintenance", { desc: PM_DESC.acct }),
+    kra("k5", "Margin and TACoS", 10, "margin_tacos", "Margin and TACoS", { desc: PM_DESC.margin }), kra("k6", "Meetings & Reporting", 5, "reporting", "Meetings & Reporting", { desc: PM_DESC.report })],
+  ali: [kra("k1", "Sales/Revenue Target", 40, "sales", "Sales/Revenue Target", { desc: PM_DESC.sales }), kra("k2", "Listing Rankings", 25, "ranking", "Listing Rankings", { desc: PM_DESC.rank }),
+    kra("k3", "Account Maintenance/ Store Handling", 20, "account", "Account Maintenance", { desc: PM_DESC.acct }),
+    kra("k4", "Margin and TACoS", 10, "margin_tacos", "Margin and TACoS", { desc: PM_DESC.margin }), kra("k5", "Meetings & Reporting", 5, "reporting", "Meetings & Reporting", { desc: PM_DESC.report })],
+  majid: [kra("k1", "Amazon Seller-Central & Catalog Management", 40, "account", "Catalog Management", { desc: "Catalog accuracy and optimisation, correct pricing, market analysis, listing issues and FBA concerns, hijacker removal, support tickets, flat files, weekly ranking and stock reports, listing errors no more than 2 a month, no wrong linking, monthly negative-review report." }),
+    kra("k2", "Overall Sales Targets & Category-wise", 30, "sales_plus", "Overall & Category Wise Sales", { tacosMin: 15, tacosMax: 17, desc: "Achieve assigned sales and category targets, maintain profit margins (act if margins decline by 10%), and keep TACoS within 15%–17%, informing the Marketing Department if it goes above." }),
+    kra("k3", "Listing Rankings", 20, "ranking", "Listing Ranks", { desc: "Improve and maintain listing rankings across platforms by optimising titles, descriptions, images and keywords. Measured by how many listings kept or improved their ranking." }),
+    kra("k4", "Reportings & Meetings", 10, "reporting", "Reporting and Meetings", { desc: "Daily and weekly sales performance reports, weekly ranking reviews and meetings, monthly and quarterly sales and target reports, all on time." })],
+  waqas: [kra("k1", "TACOS", 80, "tacos", "Maintain TACOS between 10% - 15% on AMAZON and Ebay", { mode: "monthly_q", tacosMin: 10, tacosMax: 15, desc: "Maintain comprehensive TACOS." }),
+    kra("k2", "PPC MANAGEMENT", 10, "ppc", "", { mode: "custom", goals: ["Optimize bids by keeping all matrics ( impressions, CTR, CVR, ACOS)", "Create Effective Campaigns with relevant key words to increase sale and to bring relevant traffic and manage existing campaigns"], desc: "Campaigns Management, Bid Optimization." }),
+    kra("k3", "Reporting to Sir Fakhar", 10, "reporting", "", { mode: "none", desc: "" })]
+};
+const STARTER_EXEC = [kra("k1", "Sales/Revenue Target", 40, "sales", "Sales/Revenue Target", { desc: "Achieve the sales targets for my channels and product lines." }),
+  kra("k2", "Listing Rankings", 20, "ranking", "Listing Rankings", { desc: "Track and improve organic rankings of my listings." }),
+  kra("k3", "Account & Catalog Management", 20, "account", "Account & Catalog Management", { desc: "Listings, account health, stock and customer queries on my channels." }),
+  kra("k4", "Daily task discipline", 10, "all_tasks", "Daily tasks", { desc: "Complete daily, weekly and monthly tasks on time with clear findings." }),
+  kra("k5", "Reporting", 10, "reporting", "Reporting", { desc: "Daily and weekly reports to my manager, on time." })];
+const APPR_DEFAULTS = { kraWeight: 70, compWeight: 30, tacosMin: 10, tacosMax: 15, marginMin: 10, bands: [[9, "Excellent"], [8, "Very Good"], [7, "Good"], [6, "Satisfactory"], [0, "Needs Improvement"]] };
+const apprCfg = () => ({ ...APPR_DEFAULTS, ...(S.settings.appraisal || {}) });
+const bandOf = sc => { if (sc == null) return "–"; for (const [min, l] of apprCfg().bands) if (sc >= min) return l; return "–"; };
+const r1 = x => x == null || isNaN(x) ? null : Math.round(x * 10) / 10;
+const clampR = x => r1(Math.max(3, Math.min(10, x)));
+const moShort = m => new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1).toLocaleDateString("en-GB", { month: "long" });
+const qRange = q => { const ms = qMonths(q); return [ms[0] + "-01", ms[2] + "-" + pad(monthLen(ms[2]))]; };
+const fmtD = d => new Date(d + "T00:00").toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }).replace(/ /g, "-");
+const gbp = n => "£" + Math.round(n || 0).toLocaleString("en-GB");
+
+/* ---------- state ---------- */
+S.aQ = S.aQ || qOf(todayISO()); S.aMember = S.aMember || null; S.aKras = null; S.aDoc = null; S.aUnsubs = []; S.aCache = new Map();
+const canAppraise = () => S.isAdmin || descendantsOf(S.me).size > 0;
+const apprKeys = () => (S.isAdmin ? sortedKeys([...S.people.keys()]) : sortedKeys([...descendantsOf(S.me)])).filter(k => P(k).active !== false && P(k).type !== "head");
+const krasOf = k => (S.aKras && S.aKras.member === k && Array.isArray(S.aKras.kras)) ? S.aKras.kras : null;
+function watchAppraisal() {
+  S.aUnsubs.forEach(u => u()); S.aUnsubs = []; S.aKras = null; S.aDoc = null;
+  const k = S.aMember; if (!k) return;
+  S.aUnsubs.push(onSnapshot(doc(db, "kras", k), snap => { S.aKras = snap.exists() ? snap.data() : { member: k, missing: true }; render(); }, e => { S.aKras = { member: k, missing: true }; banner("Couldn't load KRAs: " + e.message); }));
+  S.aUnsubs.push(onSnapshot(doc(db, "appraisal", S.aQ + "__" + k), snap => { S.aDoc = snap.exists() ? snap.data() : {}; render(); }, () => { S.aDoc = {}; }));
+}
+
+/* ---------- data for one person and quarter (read once, cached) ---------- */
+async function loadApprData(k, q, fresh) {
+  const key = k + "|" + q; if (!fresh && S.aCache.has(key)) return S.aCache.get(key);
+  const months = qMonths(q).filter(m => m <= todayISO().slice(0, 7));
+  const out = { months, sum: {}, sales: {}, targets: {}, metrics: {}, mrev: {} };
+  const shared = S.aCache.get("sales|" + q) || {};
+  await Promise.all(months.map(async m => {
+    const [sm, mt, mr] = await Promise.all([getDoc(doc(db, "summary", m + "__" + k)).catch(() => null), getDoc(doc(db, "metrics", mId(k, m))).catch(() => null), getDoc(doc(db, "reviews", "m_" + k + "_" + m)).catch(() => null)]);
+    out.sum[m] = sm && sm.exists() ? sm.data() : null; out.metrics[m] = mt && mt.exists() ? mt.data().items || [] : []; out.mrev[m] = mr && mr.exists() ? mr.data() : {};
+    if (!shared[m]) {
+      const [sd, td] = await Promise.all([getDocs(query(collection(db, "sales"), where("month", "==", m))), getDocs(query(collection(db, "targets"), where("month", "==", m)))]);
+      shared[m] = { agg: monthAgg(sd.docs.map(d => ({ id: d.id, ...d.data() })), m), targets: mergeTargets(td.docs, m) };
+    }
+    out.sales[m] = shared[m].agg; out.targets[m] = shared[m].targets;
+  }));
+  S.aCache.set("sales|" + q, shared); S.aCache.set(key, out); return out;
+}
+
+/* ---------- scoring ---------- */
+function salesFor(k, d, months) {
+  const sf = salesFilter(k, false, false), ok = (c, ch) => !sf || sf(c, ch);
+  const res = { t: 0, rev: 0, ad: 0, profit: 0, ch: {}, line: {}, brand: {}, partial: [] };
+  for (const m of months) {
+    const agg = d.sales[m], tg = d.targets[m] || {}; if (!agg) continue;
+    const len = monthLen(m), closed = m < todayISO().slice(0, 7), days = closed ? (agg.covered || 0) : (agg.to ? +agg.to.slice(8) : 0);
+    const frac = len ? Math.min(1, days / len) : 0; if (agg.uploads && days < len) res.partial.push(moShort(m) + " (" + days + " of " + len + " days)");
+    const keys = new Set([...agg.lines.keys(), ...Object.keys(tg)]);
+    for (const key of keys) {
+      const [c, ch] = key.split("|"); if (!ok(c, ch)) continue;
+      const v = agg.lines.get(key) || { rev: 0, ad: 0, profit: 0 }, t = (+tg[key] || 0) * frac;
+      for (const [bag, id] of [[res.ch, ch], [res.line, c + "|" + ch]]) { const a = bag[id] || (bag[id] = { t: 0, rev: 0, ad: 0, profit: 0 }); a.t += t; a.rev += v.rev || 0; a.ad += Math.abs(v.ad || 0); a.profit += v.profit || 0; }
+      res.t += t; res.rev += v.rev || 0; res.ad += Math.abs(v.ad || 0); res.profit += v.profit || 0;
+    }
+    for (const p of agg.products.values()) { if (!ok(p.cat, p.ch)) continue; const b = brandOf(p.title) + " · " + chLabel(p.ch), a = res.brand[b] || (res.brand[b] = { rev: 0, ad: 0 }); a.rev += p.rev || 0; a.ad += Math.abs(p.ad || 0); }
+  }
+  return res;
+}
+const achPct = (a, t) => t ? a / t * 100 : null;
+function scoreSales(x) { const a = achPct(x.rev, x.t); return a == null ? null : clampR(a / 10); }
+function scoreTacos(x, K) { if (!x.rev) return null; const c = apprCfg(), mx = K.tacosMax ?? c.tacosMax, t = x.ad / x.rev * 100; return t <= mx ? 10 : clampR(10 - (t - mx) * 0.5); }
+function scoreMargin(x, K) { if (!x.rev) return null; const c = apprCfg(), mn = K.marginMin ?? c.marginMin, m = x.profit / x.rev * 100; return m >= mn ? 10 : clampR(10 - (mn - m) * 0.7); }
+function taskBucket(d, months, cats) {
+  const b = { tasks: 0, ontime: 0, delayed: 0, overdue: 0, rated: 0, ratingSum: 0, proofMissing: 0, issues: 0 };
+  for (const m of months) { const s = d.sum[m]; if (!s) continue;
+    const parts = cats ? cats.map(c => (s.byCat || {})[c]).filter(Boolean) : [s];
+    for (const p of parts) for (const f of Object.keys(b)) b[f] += +p[f] || 0; }
+  return b;
+}
+function scoreTasks(b) {
+  const due = b.ontime + b.delayed + b.overdue; if (!due) return null;
+  const on = (b.ontime + 0.5 * b.delayed) / due * 10, mg = b.rated ? b.ratingSum / b.rated : null;
+  return clampR((mg != null ? 0.6 * on + 0.4 * mg : on) - Math.min(1.5, 0.3 * b.issues) - Math.min(1, 0.1 * b.proofMissing));
+}
+function rankMetrics(d, months) {
+  const out = [];
+  for (const m of months) for (const i of d.metrics[m] || []) if (/rank/i.test(i.name || "")) { const t = parseFloat(String(i.target).replace(/[^\d.]/g, "")), a = parseFloat(String(i.actual).replace(/[^\d.]/g, "")); out.push({ m, name: i.name, t: i.target, a: i.actual, met: !isNaN(t) && !isNaN(a) ? a <= t : null }); }
+  return out;
+}
+const pctS = v => v == null ? "–" : (Math.round(v * 10) / 10).toFixed(1).replace(/\.0$/, "") + "%";
+function salesEvidence(x) {
+  const L = [`OVERALL: Target ${gbp(x.t)} · Sales ${gbp(x.rev)} · Achieved ${pctS(achPct(x.rev, x.t))}`];
+  for (const [ch] of CHANNELS) { const c = x.ch[ch]; if (!c || (!c.t && !c.rev)) continue;
+    L.push(`${chLabel(ch)}: Target ${gbp(c.t)} · Sales ${gbp(c.rev)} · Achieved ${pctS(achPct(c.rev, c.t))}`);
+    Object.entries(x.line).filter(([k, v]) => k.endsWith("|" + ch) && (v.t || v.rev)).sort((a, b) => b[1].t - a[1].t || b[1].rev - a[1].rev)
+      .forEach(([k, v]) => L.push(`   ${k.split("|")[0]}: Target ${gbp(v.t)} · Sales ${gbp(v.rev)} · Achieved ${pctS(achPct(v.rev, v.t))}`)); }
+  if (x.partial.length) L.push(`Note: sales uploaded for part of ${x.partial.join(", ")}; targets were pro-rated to those days.`);
+  return L;
+}
+function tacosEvidence(x, K) {
+  const c = apprCfg(), L = [`Overall: Sales ${gbp(x.rev)} · Ad spend ${gbp(x.ad)} · TACoS ${pctS(x.rev ? x.ad / x.rev * 100 : null)} (range ${K.tacosMin ?? c.tacosMin}%–${K.tacosMax ?? c.tacosMax}%)`];
+  for (const [ch] of CHANNELS) { const v = x.ch[ch]; if (v && v.rev) L.push(`${chLabel(ch)}: Sales ${gbp(v.rev)} · TACoS ${pctS(v.ad / v.rev * 100)}`); }
+  const br = Object.entries(x.brand).filter(([, v]) => v.rev > 0).sort((a, b) => b[1].rev - a[1].rev).slice(0, 8);
+  if (br.length) { L.push("By brand (from product titles):"); br.forEach(([b, v]) => L.push(`   ${b}: Sales ${gbp(v.rev)} · TACoS ${pctS(v.ad / v.rev * 100)}`)); }
+  return L;
+}
+function marginEvidence(x) {
+  const L = [`Overall margin after VAT: ${pctS(x.rev ? x.profit / x.rev * 100 : null)} on sales of ${gbp(x.rev)}`];
+  for (const [ch] of CHANNELS) { const v = x.ch[ch]; if (v && v.rev) L.push(`${chLabel(ch)}: Margin ${pctS(v.profit / v.rev * 100)} · TACoS ${pctS(v.ad / v.rev * 100)}`); }
+  return L;
+}
+function taskEvidence(b, label) {
+  const due = b.ontime + b.delayed + b.overdue; if (!b.tasks) return [`No ${label} tasks were recorded in the tracker for this period.`];
+  const L = [`${label}: ${b.tasks} tasks · on time ${b.ontime} · late ${b.delayed} · missed ${b.overdue}${due ? " · on-time rate " + Math.round(b.ontime / due * 100) + "%" : ""}`];
+  if (b.rated) L.push(`Manager rating on these tasks: ${(b.ratingSum / b.rated).toFixed(1)} / 10 across ${b.rated} rated tasks`);
+  if (b.proofMissing) L.push(`${b.proofMissing} monitoring tasks completed without a finding`);
+  if (b.issues) L.push(`${b.issues} tasks flagged with an issue when verified`);
+  return L;
+}
+/* Short, advice-style comments (no numbers), like the reviewer comments in Zoho. */
+function worstLines(x, n = 2) { return Object.entries(x.line).filter(([, v]) => v.t > 0).map(([k, v]) => [k.split("|")[0], v.rev / v.t]).sort((a, b) => a[1] - b[1]).filter(([, r]) => r < 0.9).slice(0, n).map(([c]) => c); }
+function bestLine(x) { const b = Object.entries(x.line).filter(([, v]) => v.t > 0).sort((a, b) => b[1].rev / b[1].t - a[1].rev / a[1].t)[0]; return b ? b[0].split("|")[0] : null; }
+function worstCh(x, metric) { const c = Object.entries(x.ch).filter(([, v]) => v.rev > 0).map(([k, v]) => [chLabel(k), metric(v)]).sort((a, b) => b[1] - a[1])[0]; return c ? c[0] : null; }
+const andJoin = a => a.length > 1 ? a.slice(0, -1).join(", ") + " and " + a[a.length - 1] : a[0] || "";
+function commentFor(src, sc, ctx) {
+  if (sc == null) return "";
+  const hi = sc >= 9, mid = sc >= 7.5;
+  switch (src) {
+    case "sales": case "sales_plus": {
+      const w = worstLines(ctx.x), b = bestLine(ctx.x);
+      let c = hi ? `Targets delivered${b ? ", led by " + b : ""}. Keep scaling the strongest lines and protect stock on top sellers.` : mid ? `Close to target. Focus on lifting ${andJoin(w) || "the weaker lines"} to close the gap.` : `Sales behind target, mainly ${andJoin(w) || "across the range"}. Agree a recovery plan with clear weekly actions.`;
+      if (src === "sales_plus" && ctx.tacos != null && ctx.tacos < 9) c += " Bring TACoS back into range.";
+      if (src === "sales_plus" && ctx.margin != null && ctx.margin < 9) c += " Protect margins on low-profit lines.";
+      return c; }
+    case "tacos": { const w = worstCh(ctx.x, v => v.ad / v.rev); return hi ? "Good TACoS control across channels. Keep pushing efficient growth." : mid ? `TACoS slightly above range${w ? " on " + w : ""}. Tighten bids and cut wasted spend.` : `TACoS well above range${w ? " on " + w : ""}. Review campaigns and cut non-converting spend urgently.`; }
+    case "margin": { const w = worstCh(ctx.x, v => -v.profit / v.rev); return hi ? "Healthy margins. Keep watching costs and pricing." : mid ? `Margins under pressure${w ? " on " + w : ""}. Review pricing and fees.` : `Margins below target${w ? " on " + w : ""}. Fix pricing or costs before scaling.`; }
+    case "margin_tacos": { const parts = []; if (ctx.margin != null) parts.push(ctx.margin >= 9.5 ? "Margins are healthy" : "Margins need attention"); if (ctx.tacos != null) parts.push(ctx.tacos >= 9.5 ? "TACoS is under control" : "TACoS is above range");
+      return parts.join(" and ") + ". " + (hi ? "Good improvement in profitability." : "Work with PPC and pricing to improve profitability."); }
+    default: {
+      const b = ctx.b || {}; let c = hi ? "Consistently on time with good quality. Keep it up." : mid ? "Mostly on time. Close the gaps on missed checks." : "Too many late or missed tasks. Plan the week and flag blockers early.";
+      if (src === "ranking" && ctx.rank && ctx.rank.length) { const met = ctx.rank.filter(r => r.met).length; c = met === ctx.rank.length ? "Ranking targets met on tracked listings. Keep defending the top positions." : "Some listings missed their ranking targets. Prioritise recovery on those listings."; }
+      if (b.proofMissing) c += " Record a finding when completing monitoring tasks.";
+      else if (b.issues) c += " Act on the issues raised during verification.";
+      return c; }
+  }
+}
+/* One KRA for one set of months -> { rating, evidence[], comment, basis } */
+function scoreKra(K, k, d, months) {
+  const src = K.source || "manual";
+  if (src === "manual") return { rating: null, evidence: ["Rated by the manager. No tracker data is linked to this KRA."], comment: "", basis: "Manual" };
+  if (["sales", "sales_plus", "tacos", "margin", "margin_tacos"].includes(src)) {
+    const x = salesFor(k, d, months);
+    if (!x.rev && !x.t) return { rating: null, evidence: ["No Whatsales data uploaded for this period."], comment: "", basis: SOURCES[src].label };
+    const s = scoreSales(x), t = scoreTacos(x, K), m = scoreMargin(x, K);
+    let rating, ev;
+    if (src === "sales") { rating = s; ev = salesEvidence(x); if (s == null) ev.unshift("No targets set for these product lines, so sales can't be scored."); }
+    else if (src === "sales_plus") { const parts = [[s, 0.7], [m, 0.15], [t, 0.15]].filter(p => p[0] != null); const w = parts.reduce((a, p) => a + p[1], 0); rating = w ? clampR(parts.reduce((a, p) => a + p[0] * p[1], 0) / w) : null; ev = [...salesEvidence(x), ...marginEvidence(x).slice(0, 1), tacosEvidence(x, K)[0]]; }
+    else if (src === "tacos") { rating = t; ev = tacosEvidence(x, K); }
+    else if (src === "margin") { rating = m; ev = marginEvidence(x); }
+    else { const p = [m, t].filter(v => v != null); rating = p.length ? clampR(p.reduce((a, b) => a + b, 0) / p.length) : null; ev = marginEvidence(x); }
+    return { rating, evidence: ev, comment: commentFor(src, rating, { x, tacos: t, margin: m }), basis: SOURCES[src].label };
+  }
+  const cats = SOURCES[src] ? SOURCES[src].cats : null, b = taskBucket(d, months, cats);
+  let rating = scoreTasks(b); const ev = taskEvidence(b, cats ? cats.join(" / ") : "All");
+  let rank = null;
+  if (src === "ranking") { rank = rankMetrics(d, months);
+    if (rank.length) { ev.push("Ranking metrics entered:"); rank.forEach(r => ev.push(`   ${moShort(r.m)} · ${r.name}: target ${r.t || "–"}, achieved ${r.a || "–"}${r.met == null ? "" : r.met ? " ✓" : " ✗"}`));
+      const scored = rank.filter(r => r.met != null); if (scored.length) { const rs = scored.filter(r => r.met).length / scored.length * 10; rating = rating == null ? clampR(rs) : clampR((rating + rs) / 2); } } }
+  return { rating, evidence: ev, comment: commentFor(src, rating, { b, rank }), basis: SOURCES[src] ? SOURCES[src].label : src };
+}
+function goalsFor(K, q) {
+  const ms = qMonths(q).filter(m => m <= todayISO().slice(0, 7) && m >= DATA_START), qn = q.replace("-", " ").replace(/(\d{4}) (Q\d)/, "$2 $1");
+  const g = (key, title, months) => ({ key, title, months });
+  switch (K.mode) {
+    case "none": return [g("kra", "", ms)];
+    case "single": return [g("q", (K.goal || K.name) + " - " + qn, ms)];
+    case "custom": return (K.goals || []).filter(Boolean).map((t, i) => g("c" + i, t, ms));
+    case "monthly_q": return [...ms.slice().reverse().map(m => g(m, (K.goal || K.name) + " - " + moShort(m) + " " + m.slice(0, 4), [m])), g("q", (K.goal || K.name) + " - " + qn, ms)];
+    default: return ms.slice().reverse().map(m => g(m, (K.goal || K.name) + " - " + moShort(m), [m]));
+  }
+}
+const ovr = (key) => ((S.aDoc && S.aDoc.ov) || {})[key] || {};
+/* Builds the full appraisal for one person (pure; uses loaded data + saved manager edits). */
+function buildAppraisal(k, q, d, kras, docOv) {
+  const ovMap = (docOv && docOv.ov) || {}, att = (docOv && docOv.att) || {};
+  const ov = key => ovMap[key] || {};
+  const blocks = (kras || []).map(K => {
+    const goals = goalsFor(K, q).map(G => { const sc = scoreKra(K, k, d, G.months), o = ov("kra:" + K.id + ":" + G.key);
+      const rating = typeof o.rating === "number" ? o.rating : sc.rating, comment = o.comment != null && o.comment !== "" ? o.comment : sc.comment;
+      return { ...G, ...sc, suggested: sc.rating, suggestedComment: sc.comment, rating, comment, edited: typeof o.rating === "number" || !!o.comment }; });
+    const rs = goals.map(g => g.rating).filter(v => typeof v === "number");
+    return { K, goals, avg: rs.length ? r1(rs.reduce((a, b) => a + b, 0) / rs.length) : null };
+  });
+  const wsum = blocks.filter(b => b.avg != null).reduce((a, b) => a + (+b.K.w || 0), 0);
+  const kraScore = wsum ? r1(blocks.filter(b => b.avg != null).reduce((a, b) => a + b.avg * (+b.K.w || 0), 0) / wsum) : null;
+  // competencies
+  const months = d.months, all = taskBucket(d, months, null);
+  const mrs = months.map(m => d.mrev[m] && d.mrev[m].rating).filter(v => typeof v === "number");
+  const mavg = mrs.length ? mrs.reduce((a, b) => a + b, 0) / mrs.length : null, tavg = all.rated ? all.ratingSum / all.rated : null;
+  const behaviour = mavg ?? tavg, due = all.ontime + all.delayed + all.overdue, onRate = due ? (all.ontime + 0.5 * all.delayed) / due : null;
+  const own = months.reduce((a, m) => a + ((d.sum[m] && d.sum[m].own) || 0), 0);
+  const rep = taskBucket(d, months, SOURCES.reporting.cats), repScore = scoreTasks(rep);
+  const absent = +att.absent || 0, late = +att.late || 0, attKnown = att.absent !== undefined && att.absent !== "" || att.late !== undefined && att.late !== "";
+  const sug = {
+    team: [behaviour != null ? clampR(behaviour) : null, behaviour == null ? "" : behaviour >= 9 ? "Positive and collaborative; a dependable team member." : behaviour >= 7.5 ? "Cooperative overall. Share updates with the team more proactively." : "Needs to work more closely with the team and respond faster to requests.", mavg != null ? "Average of monthly manager ratings" : tavg != null ? "Average manager rating on tasks" : "No ratings yet"],
+    equity: [behaviour != null ? clampR(behaviour) : null, behaviour == null ? "" : behaviour >= 9 ? "Professional and composed under pressure." : behaviour >= 7.5 ? "Generally balanced. Stay calm and objective on difficult days." : "Work on staying composed and objective under pressure.", mavg != null ? "Average of monthly manager ratings" : tavg != null ? "Average manager rating on tasks" : "No ratings yet"],
+    initiative: [onRate != null ? clampR(onRate * 10 + (own > 0 ? 0.3 : 0) - Math.min(1, 0.1 * all.proofMissing)) : null, onRate == null ? "" : onRate >= 0.9 ? (own > 0 ? "Reliable and proactive; takes on work beyond the routine." : "Reliable on execution. Bring more of your own ideas.") : onRate >= 0.75 ? "Mostly reliable. Own deadlines fully and flag blockers early." : "Needs stronger ownership of deadlines and follow-through.", `On-time rate across all tasks${own ? ", plus " + own + " self-added tasks" : ""}`],
+    comm: [repScore ?? (behaviour != null ? clampR(behaviour) : null), (repScore ?? behaviour) == null ? "" : (repScore ?? behaviour) >= 9 ? "Communicates clearly and reports on time." : (repScore ?? behaviour) >= 7.5 ? "Clear communication. Keep reports short, focused and on time." : "Reports are often late or unclear. Keep updates short and on time.", repScore != null ? "Reporting and meeting tasks" : "Monthly manager ratings"],
+    attendance: [attKnown ? clampR(10 - 0.5 * absent - 0.2 * late) : null, attKnown ? (absent + late === 0 ? "Punctual with full attendance." : absent <= 2 ? "Good attendance; keep lateness to a minimum." : "Attendance needs to improve.") : "", attKnown ? `${absent} unplanned absences, ${late} late arrivals (entered by manager)` : "Enter absences and late arrivals"]
+  };
+  const comps = COMPETENCIES.map((C, i) => { const [sr, sc, basis] = sug[C.key], o = ov("comp:" + C.key);
+    return { ...C, suggested: sr, suggestedComment: sc, basis, rating: typeof o.rating === "number" ? o.rating : sr, comment: o.comment ? o.comment : sc, edited: typeof o.rating === "number" || !!o.comment }; });
+  const cr = comps.filter(c => typeof c.rating === "number"), cw = cr.reduce((a, c) => a + c.w, 0);
+  const compScore = cw ? r1(cr.reduce((a, c) => a + c.rating * c.w, 0) / cw) : null;
+  const cfg = apprCfg(), fin = kraScore != null && compScore != null ? r1((kraScore * cfg.kraWeight + compScore * cfg.compWeight) / 100) : kraScore ?? compScore;
+  const missing = blocks.reduce((a, B) => a + B.goals.filter(G => typeof G.rating !== "number").length, 0) + comps.filter(c => typeof c.rating !== "number").length;
+  return { k, q, blocks, comps, missing, kraScore, compScore, final: fin, band: bandOf(fin) + (missing && fin != null ? " (provisional)" : ""), wTotal: (kras || []).reduce((a, K) => a + (+K.w || 0), 0), cfg };
+}
+
+/* ---------- render ---------- */
+let apprBusy = false;
+async function renderAppraisal() {
+  const keys = apprKeys();
+  if (!S.aMember || !keys.includes(S.aMember)) { S.aMember = keys[0] || null; watchAppraisal(); }
+  const cur = qOf(todayISO()), opts = []; let [y, n] = [+cur.slice(0, 4), +cur.slice(-1)];
+  for (let i = 0; i < 6; i++) { opts.push(y + "-Q" + n); n--; if (!n) { n = 4; y--; } }
+  $("#aQ").innerHTML = opts.map(q => `<option value="${q}" ${q === S.aQ ? "selected" : ""}>${q.replace("-", " ")}</option>`).join("");
+  $("#apMember").innerHTML = keys.map(k => `<option value="${k}" ${k === S.aMember ? "selected" : ""}>${esc(P(k).name)}</option>`).join("");
+  $("#aRules").hidden = !S.isAdmin || S.preview; if (S.isAdmin) renderApprRules();
+  const k = S.aMember; if (!k) { $("#aKraBody").innerHTML = ""; $("#aOut").innerHTML = `<div class="empty-state"><b>Nobody to appraise</b>Appraisals are for managers and team leads.</div>`; return; }
+  renderKraEditor(k);
+  const kras = krasOf(k);
+  if (!kras || !kras.length) { $("#aOut").innerHTML = `<div class="card"><div class="empty-state"><b>No KRAs for ${esc(P(k).name)} yet</b>Add their KRAs and weightages above, exactly as they are in Zoho. Then the suggested ratings appear here.</div></div>`; return; }
+  if (S.aDoc === null) return;
+  $("#aOut").innerHTML = `<div class="card"><p class="hint">Loading ${esc(P(k).name)}'s data for ${S.aQ.replace("-", " ")}…</p></div>`;
+  if (apprBusy) return; apprBusy = true;
+  try { const d = await loadApprData(k, S.aQ); const A = buildAppraisal(k, S.aQ, d, kras, S.aDoc); if (S.aMember === k && S.tab === "appraisal" && !editing()) $("#aOut").innerHTML = apprHtml(A, true); }
+  catch (e) { $("#aOut").innerHTML = `<div class="card"><p class="hint">Couldn't load the data: ${esc(e.message)}</p></div>`; }
+  finally { apprBusy = false; }
+}
+const rateTxt = v => typeof v === "number" ? v.toFixed(1) : "–";
+function apprHtml(A, editable) {
+  const p = P(A.k), [a, b] = qRange(A.q), rv = editable && !S.preview && canManage(A.k);
+  const goalRow = (K, G) => {
+    const key = "kra:" + K.id + ":" + G.key;
+    return `<div class="aGoal">${G.title ? `<div class="aGoalHead"><b>${esc(G.title)}</b><span class="chip">${K.mode === "none" ? "" : "High"}</span></div>` : ""}
+      <pre class="aEv">${esc(G.evidence.join("\n"))}</pre>
+      <div class="aRate"><div class="aSug">Suggested <b>${rateTxt(G.suggested)}</b> / 10 <span class="hint">· ${esc(G.basis)}</span></div>
+      ${rv ? `<label class="field inline"><span>Rating</span><input type="number" min="1" max="10" step="0.1" data-ak="${esc(key)}" data-af="rating" value="${G.edited && typeof G.rating === "number" ? G.rating : ""}" placeholder="${typeof G.suggested === "number" ? G.suggested.toFixed(1) : "rate"}"></label>
+        <label class="field grow"><span>Comment for Zoho</span><textarea rows="2" data-ak="${esc(key)}" data-af="comment" placeholder="${esc(G.suggestedComment)}">${G.edited ? esc(ovr(key).comment || "") : ""}</textarea></label>`
+      : `<div class="aFinal"><b>${rateTxt(G.rating)}</b> / 10 — ${esc(G.comment || "")}</div>`}</div></div>`; };
+  const kraHtml = A.blocks.map(B => `<div class="aKra"><div class="aKraHead"><div><h3>${esc(B.K.name)}</h3>${B.K.desc ? `<p class="hint">${esc(B.K.desc)}</p>` : ""}</div><div class="aW">Weightage<b>${+B.K.w || 0}%</b><span>Score ${rateTxt(B.avg)}</span></div></div>${B.goals.map(G => goalRow(B.K, G)).join("") || `<p class="hint">No months of this quarter have data yet.</p>`}</div>`).join("");
+  const att = (S.aDoc && S.aDoc.att) || {};
+  const compHtml = A.comps.map(c => { const key = "comp:" + c.key;
+    return `<div class="aGoal"><div class="aGoalHead"><b>${esc(c.name)}</b><span class="aW sm">Weightage <b>${c.w}%</b></span></div><p class="hint">${esc(c.desc)}</p>
+      ${c.key === "attendance" && rv ? `<div class="row" style="gap:10px;flex-wrap:wrap"><label class="field inline"><span>Unplanned absences</span><input type="number" min="0" step="1" data-att="absent" value="${att.absent ?? ""}" placeholder="0"></label><label class="field inline"><span>Late arrivals</span><input type="number" min="0" step="1" data-att="late" value="${att.late ?? ""}" placeholder="0"></label></div>` : ""}
+      <div class="aRate"><div class="aSug">Suggested <b>${rateTxt(c.suggested)}</b> / 10 <span class="hint">· ${esc(c.basis)}</span></div>
+      ${rv ? `<label class="field inline"><span>Rating</span><input type="number" min="1" max="10" step="0.1" data-ak="${key}" data-af="rating" value="${c.edited && typeof ovr(key).rating === "number" ? ovr(key).rating : ""}" placeholder="${typeof c.suggested === "number" ? c.suggested.toFixed(1) : "rate"}"></label>
+        <label class="field grow"><span>Comment for Zoho</span><textarea rows="2" data-ak="${key}" data-af="comment" placeholder="${esc(c.suggestedComment)}">${esc(ovr(key).comment || "")}</textarea></label>`
+      : `<div class="aFinal"><b>${rateTxt(c.rating)}</b> / 10 — ${esc(c.comment || "")}</div>`}</div></div>`; }).join("");
+  return `<div class="card aHeadCard"><div class="aTop"><div><p class="eyebrow">Appraisal cycle ${A.q.replace(/(\d{4})-(Q\d)/, "$2 - $1")} · ${fmtD(a)} – ${fmtD(b)}</p><h2>${esc(p.name)}</h2><p class="hint">${esc(p.role || LEVELS[p.type]?.label || "")} · Reviewer: ${esc(managersOf(A.k).map(x => P(x).name).join(" & ") || "–")}</p></div>
+    <div class="aScore"><div><span>KRA vs Goals (${A.cfg.kraWeight}%)</span><b>${rateTxt(A.kraScore)}</b></div><div><span>Competency (${A.cfg.compWeight}%)</span><b>${rateTxt(A.compScore)}</b></div><div class="fin"><span>Final score</span><b>${rateTxt(A.final)}</b><em>${esc(A.band)}</em></div></div></div>
+    ${A.missing ? `<p class="chip flag">⚑ ${A.missing} item${A.missing > 1 ? "s have" : " has"} no data in the tracker. ${rv ? "Add your rating for " + (A.missing > 1 ? "them" : "it") + " below" : "The manager needs to rate " + (A.missing > 1 ? "them" : "it")}; until then the final score is provisional.</p> ` : ""}
+    ${A.wTotal !== 100 ? `<p class="chip flag">⚑ KRA weightages add up to ${A.wTotal}%, not 100%. Scores are scaled to the total, but check this matches Zoho.</p>` : ""}
+    ${rv ? `<p class="hint">Suggested ratings come from the tracker data. Type a rating or comment only where you disagree; leave blank to use the suggestion. Then export and copy into Zoho.</p>` : ""}</div>
+    <div class="card"><h2>KRA vs Goals (${A.blocks.length})</h2>${kraHtml}</div>
+    <div class="card"><h2>Competency (${COMPETENCIES.length})</h2>${compHtml}</div>`;
+}
+
+/* ---------- KRA editor ---------- */
+const canEditKras = k => !S.preview && canManage(k);
+function renderKraEditor(k) {
+  const ks = krasOf(k), using = ks || [], ed = canEditKras(k), def = DEFAULT_KRAS[k];
+  const wt = using.reduce((a, K) => a + (+K.w || 0), 0);
+  $("#aKraNote").innerHTML = !S.aKras ? "Loading…" : ks ? `${using.length} KRAs · weightages total <b class="${wt === 100 ? "" : "neg"}">${wt}%</b>` : def ? `Not set up yet. Load ${esc(P(k).name.split(" ")[0])}'s KRAs from the Q3 2026 Zoho appraisal, or add them below.` : "Not set up yet. Add KRAs below, upload the KRA template, or copy them from someone in the same role.";
+  $("#aLoadDefault").hidden = !(ed && def && !ks); $("#aStarter").hidden = !(ed && !ks && P(k).type === "exec");
+  $("#aKraTools").hidden = !ed;
+  const srcOpts = sel => Object.entries(SOURCES).map(([v, o]) => `<option value="${v}" ${v === sel ? "selected" : ""}>${esc(o.label)}</option>`).join("");
+  const modeOpts = sel => Object.entries(GOAL_MODES).map(([v, l]) => `<option value="${v}" ${v === (sel || "monthly") ? "selected" : ""}>${esc(l)}</option>`).join("");
+  $("#aKraBody").innerHTML = using.map((K, i) => `<tr>
+    <td><input type="text" data-ki="${i}" data-kf="name" value="${esc(K.name)}" ${ed ? "" : "disabled"} maxlength="120"><textarea rows="2" data-ki="${i}" data-kf="desc" placeholder="Description (optional)" ${ed ? "" : "disabled"} maxlength="1500">${esc(K.desc || "")}</textarea></td>
+    <td><input type="number" min="0" max="100" step="1" data-ki="${i}" data-kf="w" value="${+K.w || 0}" ${ed ? "" : "disabled"}></td>
+    <td><select data-ki="${i}" data-kf="source" ${ed ? "" : "disabled"}>${srcOpts(K.source)}</select>
+      ${["tacos", "sales_plus", "margin_tacos"].includes(K.source) ? `<div class="row" style="gap:6px;margin-top:6px"><label class="field inline"><span>TACoS max %</span><input type="number" step="0.5" data-ki="${i}" data-kf="tacosMax" value="${K.tacosMax ?? ""}" placeholder="${apprCfg().tacosMax}" ${ed ? "" : "disabled"}></label></div>` : ""}</td>
+    <td><select data-ki="${i}" data-kf="mode" ${ed ? "" : "disabled"}>${modeOpts(K.mode)}</select>
+      ${K.mode === "custom" ? `<textarea rows="3" data-ki="${i}" data-kf="goals" placeholder="One goal per line" ${ed ? "" : "disabled"}>${esc((K.goals || []).join("\n"))}</textarea>` : K.mode === "none" ? "" : `<input type="text" data-ki="${i}" data-kf="goal" value="${esc(K.goal || "")}" placeholder="Goal title, e.g. ${esc(K.name)}" ${ed ? "" : "disabled"}>`}</td>
+    <td>${ed ? `<button class="btn ghost sm" data-kdel="${i}" title="Remove KRA">✕</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="5" class="hint">No KRAs yet.</td></tr>`;
+  $("#aCopyFrom").innerHTML = `<option value="">Copy KRAs from…</option>` + apprKeys().filter(x => x !== k).map(x => `<option value="${x}">${esc(P(x).name)}</option>`).join("");
+}
+async function saveKras(k, kras) {
+  try { await guard(setDoc(doc(db, "kras", k), { member: k, ...shared(k), kras: kras.map((K, i) => ({ ...K, id: K.id || "k" + Date.now().toString(36) + i })), updatedAt: now(), by: S.me })); S.aCache.clear(); } catch (e) {}
+}
+$("#aKraBody").addEventListener("change", e => {
+  const el = e.target, i = el.dataset.ki, f = el.dataset.kf; if (i == null || !f) return; const k = S.aMember; if (!canEditKras(k)) return;
+  const ks = (krasOf(k) || []).map(K => ({ ...K })); const K = ks[+i]; if (!K) return;
+  let v = el.value; if (f === "w") v = Math.max(0, Math.min(100, Math.round(+v || 0))); if (f === "tacosMax") v = v === "" ? null : +v; if (f === "goals") v = v.split("\n").map(x => x.trim()).filter(Boolean); if (typeof v === "string") v = v.trim();
+  K[f] = v; saveKras(k, ks);
+});
+$("#aKraBody").addEventListener("click", e => { const b = e.target.closest("[data-kdel]"); if (!b) return; const k = S.aMember; saveKras(k, (krasOf(k) || []).filter((_, i) => i !== +b.dataset.kdel)); });
+$("#aAddKra").addEventListener("click", () => { const k = S.aMember; if (!canEditKras(k)) return; saveKras(k, [...(krasOf(k) || []), kra("", "New KRA", 0, "manual", "")]); });
+$("#aLoadDefault").addEventListener("click", () => { const k = S.aMember; if (DEFAULT_KRAS[k]) saveKras(k, DEFAULT_KRAS[k]); });
+$("#aStarter").addEventListener("click", () => saveKras(S.aMember, STARTER_EXEC));
+$("#aCopyFrom").addEventListener("change", async e => { const from = e.target.value; e.target.value = ""; if (!from) return; const k = S.aMember;
+  try { const snap = await getDoc(doc(db, "kras", from)); const ks = snap.exists() ? snap.data().kras : DEFAULT_KRAS[from]; if (!ks || !ks.length) { toast(P(from).name + " has no KRAs to copy."); return; } await saveKras(k, ks); toast("Copied " + ks.length + " KRAs from " + P(from).name + "."); } catch (err) { toast(err.message); } });
+$("#aQ").addEventListener("change", e => { S.aQ = e.target.value; watchAppraisal(); render(); });
+$("#apMember").addEventListener("change", e => { S.aMember = e.target.value; watchAppraisal(); render(); });
+$("#aRefresh").addEventListener("click", async () => { S.aCache.clear(); if (S.isAdmin) { const ms = qMonths(S.aQ).filter(m => m >= DATA_START && m <= todayISO().slice(0, 7)); for (const m of ms) { try { await buildSummary(m); } catch (e) {} } } render(); toast("Data refreshed."); });
+/* manager edits (saved per quarter) */
+$("#aOut").addEventListener("change", async e => {
+  const el = e.target, k = S.aMember; if (!canManage(k) || S.preview) return;
+  const base = { member: k, ...shared(k), q: S.aQ, updatedAt: now(), by: S.me };
+  if (el.dataset.att) { const v = el.value === "" ? "" : Math.max(0, Math.round(+el.value)); try { await guard(setDoc(doc(db, "appraisal", S.aQ + "__" + k), { ...base, att: { [el.dataset.att]: v } }, { merge: true })); } catch (err) {} return; }
+  const key = el.dataset.ak, f = el.dataset.af; if (!key || !f) return;
+  const v = f === "rating" ? (el.value === "" ? null : cleanRating(el.value)) : el.value.trim();
+  try { await guard(setDoc(doc(db, "appraisal", S.aQ + "__" + k), { ...base, ov: { [key]: { [f]: v } } }, { merge: true })); } catch (err) {}
+});
+
+/* ---------- scoring rules (admin) ---------- */
+function renderApprRules() {
+  const c = apprCfg();
+  $("#aRulesBody").innerHTML = `<div class="rgrid">
+    <label class="field"><span>KRA weight in final score %</span><input type="number" data-ar="kraWeight" value="${c.kraWeight}"></label>
+    <label class="field"><span>Competency weight %</span><input type="number" data-ar="compWeight" value="${c.compWeight}"></label>
+    <label class="field"><span>Default TACoS range min %</span><input type="number" step="0.5" data-ar="tacosMin" value="${c.tacosMin}"></label>
+    <label class="field"><span>Default TACoS range max %</span><input type="number" step="0.5" data-ar="tacosMax" value="${c.tacosMax}"></label>
+    <label class="field"><span>Minimum margin after VAT %</span><input type="number" step="0.5" data-ar="marginMin" value="${c.marginMin}"></label>
+    <label class="field"><span>Rating bands (score:label, highest first)</span><input type="text" data-ar="bands" value="${esc(c.bands.map(([m, l]) => m + ":" + l).join(", "))}"></label></div>
+    <ul class="hint rules">
+      <li><b>Sales vs target</b>: rating = % of target ÷ 10 (100%+ = 10, 95% = 9.5, 80% = 8). Lowest 3. Targets are pro-rated if a month's sales are only partly uploaded.</li>
+      <li><b>TACoS</b>: 10 inside the range (or below it); minus 0.5 for every point above the maximum.</li>
+      <li><b>Margin</b>: 10 at or above the minimum; minus 0.7 for every point below.</li>
+      <li><b>Sales + margin + TACoS</b>: 70% sales, 15% margin, 15% TACoS. <b>Margin and TACoS</b>: the average of the two.</li>
+      <li><b>Task-based KRAs</b>: on-time rate (late counts half) × 60% + the manager's average task rating × 40%; minus 0.3 for each verified issue (up to 1.5) and 0.1 for each monitoring task without a finding (up to 1).</li>
+      <li><b>Listing rankings</b>: the task score averaged with the share of ranking metrics that met their target.</li>
+      <li><b>Competencies</b>: Teamwork and Equity from the monthly manager ratings; Initiative from the on-time rate, self-added tasks and findings; Communication from reporting tasks; Attendance = 10 − 0.5 per unplanned absence − 0.2 per late arrival.</li>
+      <li><b>KRA score</b> = average of its goals. <b>KRA vs Goals</b> = KRA scores weighted by weightage. <b>Final</b> = ${c.kraWeight}% KRA + ${c.compWeight}% competency, as in Zoho.</li></ul>`;
+}
+$("#aRulesBody").addEventListener("change", async e => {
+  const f = e.target.dataset.ar; if (!f || !S.isAdmin) return; let v = e.target.value.trim();
+  if (f === "bands") { v = v.split(",").map(x => x.split(":")).filter(x => x.length === 2 && !isNaN(+x[0])).map(([m, l]) => [+m, l.trim()]).sort((a, b) => b[0] - a[0]); if (!v.length) return; } else v = +v;
+  try { await guard(setDoc(doc(db, "settings", "main"), { appraisal: { [f]: v } }, { merge: true })); toast("Scoring rule saved."); } catch (err) {}
+});
+
+/* ---------- KRA template (Excel) ---------- */
+$("#aKraTpl").addEventListener("click", async () => {
+  try {
+    const XLSX = await loadXLSX(), keys = S.aAllTpl ? apprKeys() : [S.aMember];
+    const aoa = [["KRA template"], ["One row per KRA. Data source and Goals must be one of the options on the Options sheet. Weightages for each person should add up to 100."], [],
+      ["Employee", "KRA", "Description", "Weightage %", "Data source", "Goals", "Goal title or fixed goals (separate fixed goals with ;)", "TACoS max %"]];
+    for (const k of keys) { let ks = null; try { const s = await getDoc(doc(db, "kras", k)); ks = s.exists() ? s.data().kras : null; } catch (e) {}
+      ks = ks || DEFAULT_KRAS[k] || [{ name: "", desc: "", w: "", source: "manual", mode: "monthly", goal: "" }];
+      ks.forEach(K => aoa.push([P(k).name, K.name, K.desc || "", K.w, SOURCES[K.source]?.label || K.source, GOAL_MODES[K.mode || "monthly"], K.mode === "custom" ? (K.goals || []).join("; ") : (K.goal || ""), K.tacosMax ?? ""])); }
+    const ws = XLSX.utils.aoa_to_sheet(aoa); ws["!cols"] = [{ wch: 22 }, { wch: 34 }, { wch: 60 }, { wch: 12 }, { wch: 40 }, { wch: 30 }, { wch: 50 }, { wch: 12 }];
+    const opt = XLSX.utils.aoa_to_sheet([["Data source options"], ...Object.values(SOURCES).map(o => [o.label]), [], ["Goals options"], ...Object.values(GOAL_MODES).map(l => [l])]); opt["!cols"] = [{ wch: 50 }];
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "KRAs"); XLSX.utils.book_append_sheet(wb, opt, "Options");
+    XLSX.writeFile(wb, `KRAs-${keys.length > 1 ? "team" : P(keys[0]).name.split(" ")[0]}.xlsx`);
+  } catch (e) { toast(e.message); }
+});
+$("#aKraFile").addEventListener("change", async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; try { await uploadKras(f); } catch (err) { if (err.message !== "preview") toast(err.message); } });
+async function uploadKras(file) {
+  const XLSX = await loadXLSX(), wb = XLSX.read(await file.arrayBuffer(), { type: "array" }), rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null });
+  const low = r => (r || []).map(x => String(x ?? "").trim().toLowerCase()), hi = rows.findIndex(r => { const l = low(r); return l.includes("employee") && l.includes("kra"); });
+  if (hi < 0) throw new Error("This isn't the KRA template. Use “Download KRA template” first.");
+  const h = low(rows[hi]), col = n => h.findIndex(x => x.startsWith(n));
+  const ci = { emp: col("employee"), kra: h.indexOf("kra"), desc: col("description"), w: col("weightage"), src: col("data source"), mode: col("goals"), goal: col("goal title"), tmax: col("tacos") };
+  const byName = new Map([...S.people.entries()].map(([k, p]) => [p.name.trim().toLowerCase(), k]));
+  const srcBy = new Map(Object.entries(SOURCES).flatMap(([v, o]) => [[o.label.toLowerCase(), v], [v, v]])), modeBy = new Map(Object.entries(GOAL_MODES).flatMap(([v, l]) => [[l.toLowerCase(), v], [v, v]]));
+  const out = new Map(), skipped = new Set();
+  for (const r of rows.slice(hi + 1)) {
+    const emp = String(r[ci.emp] ?? "").trim(), name = String(r[ci.kra] ?? "").trim(); if (!emp || !name) continue;
+    const k = byName.get(emp.toLowerCase()); if (!k || !canEditKras(k)) { skipped.add(emp); continue; }
+    const mode = modeBy.get(String(r[ci.mode] ?? "").trim().toLowerCase()) || "monthly", gtxt = String(r[ci.goal] ?? "").trim();
+    const K = kra("k" + ((out.get(k) || []).length + 1), name, Math.round(num(r[ci.w])), srcBy.get(String(r[ci.src] ?? "").trim().toLowerCase()) || "manual", mode === "custom" ? "" : gtxt, { mode, desc: String(r[ci.desc] ?? "").trim() });
+    if (mode === "custom") K.goals = gtxt.split(";").map(x => x.trim()).filter(Boolean);
+    if (ci.tmax >= 0 && r[ci.tmax] != null && String(r[ci.tmax]).trim() !== "") K.tacosMax = num(r[ci.tmax]);
+    if (!out.has(k)) out.set(k, []); out.get(k).push(K);
+  }
+  if (!out.size) throw new Error("No KRAs found for people you manage." + (skipped.size ? " Not matched or not your team: " + [...skipped].join(", ") : ""));
+  for (const [k, ks] of out) await saveKras(k, ks);
+  toast(`Saved KRAs for ${[...out.keys()].map(k => P(k).name).join(", ")}.` + (skipped.size ? ` Skipped: ${[...skipped].slice(0, 4).join(", ")} (name not found or not your team).` : ""));
+}
+$("#aTplScope").addEventListener("change", e => { S.aAllTpl = e.target.checked; });
+
+/* ---------- export: Excel in Zoho order, and print/PDF ---------- */
+async function appraisalsFor(keys) {
+  const out = [];
+  for (const k of keys) {
+    let ks = null, ad = {};
+    if (k === S.aMember && S.aKras && !S.aKras.missing) { ks = S.aKras.kras; ad = S.aDoc || {}; }
+    else { try { const s = await getDoc(doc(db, "kras", k)); ks = s.exists() ? s.data().kras : null; const a = await getDoc(doc(db, "appraisal", S.aQ + "__" + k)); ad = a.exists() ? a.data() : {}; } catch (e) {} }
+    if (!ks || !ks.length) continue;
+    out.push(buildAppraisal(k, S.aQ, await loadApprData(k, S.aQ), ks, ad));
+  }
+  return out;
+}
+function sheetFor(XLSX, A) {
+  const p = P(A.k), [a, b] = qRange(A.q), rows = [];
+  rows.push(["Appraisal Cycle", A.q.replace(/(\d{4})-(Q\d)/, "$2 - $1"), fmtD(a) + " - " + fmtD(b)]);
+  rows.push(["Employee", p.name, p.role || LEVELS[p.type]?.label || ""]);
+  rows.push(["Reviewer", managersOf(A.k).map(x => P(x).name).join(" & ")]);
+  rows.push(["Final Score", rateTxt(A.final), A.band]); if (A.missing) rows.push(["Still to rate", A.missing + " item(s) have no tracker data. Rate them in the tracker or in Zoho."]); rows.push([]);
+  rows.push([`KRA vs Goals (${A.blocks.length})`, "", "", "", "Total Average (Reviewer)", rateTxt(A.kraScore)]);
+  rows.push(["KRA", "Weightage", "Goal", "Data / evidence (paste into the goal)", "Rating / 10", "Comment"]);
+  for (const B of A.blocks) {
+    rows.push([B.K.name, (+B.K.w || 0) + "%", "", B.K.desc || "", "KRA score: " + rateTxt(B.avg), ""]);
+    for (const G of B.goals) rows.push(["", "", G.title || "(rate the KRA)", G.evidence.join("\n"), typeof G.rating === "number" ? G.rating : "", G.comment || ""]);
+  }
+  rows.push([]); rows.push([`Competency (${A.comps.length})`, "", "", "", "Total Average (Reviewer)", rateTxt(A.compScore)]);
+  rows.push(["Competency", "Weightage", "", "Basis", "Rating / 10", "Comment"]);
+  for (const c of A.comps) rows.push([c.name, c.w + "%", "", c.basis, typeof c.rating === "number" ? c.rating : "", c.comment || ""]);
+  rows.push([]); rows.push(["Overall Score", "Weightage", "", "", "Actual Score", "Actual Average"]);
+  rows.push(["KRA vs Goals", A.cfg.kraWeight + "%", "", "", rateTxt(A.kraScore), A.kraScore != null ? (A.kraScore * A.cfg.kraWeight / 100).toFixed(2) : ""]);
+  rows.push(["Competency", A.cfg.compWeight + "%", "", "", rateTxt(A.compScore), A.compScore != null ? (A.compScore * A.cfg.compWeight / 100).toFixed(2) : ""]);
+  rows.push(["Final Score", "", "", "", rateTxt(A.final), A.band]);
+  const ws = XLSX.utils.aoa_to_sheet(rows); ws["!cols"] = [{ wch: 34 }, { wch: 11 }, { wch: 40 }, { wch: 80 }, { wch: 14 }, { wch: 70 }]; return ws;
+}
+async function exportAppraisalsXlsx(all) {
+  const keys = all ? apprKeys() : [S.aMember]; toast("Preparing appraisal export…");
+  const As = await appraisalsFor(keys); if (!As.length) { toast("No KRAs set up for " + (all ? "your team" : P(S.aMember).name) + " yet."); return; }
+  const XLSX = await loadXLSX(), wb = XLSX.utils.book_new();
+  if (As.length > 1) { const sum = XLSX.utils.json_to_sheet(As.map(A => ({ Employee: P(A.k).name, Role: P(A.k).role || "", "KRA vs Goals": A.kraScore ?? "", Competency: A.compScore ?? "", "Final score": A.final ?? "", Rating: A.band }))); sum["!cols"] = [{ wch: 24 }, { wch: 26 }, { wch: 13 }, { wch: 12 }, { wch: 11 }, { wch: 18 }]; XLSX.utils.book_append_sheet(wb, sum, "Team summary"); }
+  const used = new Set(); for (const A of As) { let n = P(A.k).name.replace(/[\\/?*[\]:]/g, "").slice(0, 28); while (used.has(n)) n += "_"; used.add(n); XLSX.utils.book_append_sheet(wb, sheetFor(XLSX, A), n); }
+  XLSX.writeFile(wb, `Appraisal-${S.aQ}-${all ? "team" : P(S.aMember).name.replace(/\s+/g, "-")}.xlsx`);
+}
+async function printAppraisals(all) {
+  const keys = all ? apprKeys() : [S.aMember]; const As = await appraisalsFor(keys); if (!As.length) { toast("No KRAs set up yet."); return; }
+  $("#printArea").innerHTML = As.map(A => `<section class="pSheet">${apprHtml(A, false)}</section>`).join("");
+  document.body.classList.add("printing"); setTimeout(() => { window.print(); setTimeout(() => document.body.classList.remove("printing"), 500); }, 100);
+}
+$("#aXlsx").addEventListener("click", () => exportAppraisalsXlsx(false).catch(e => toast(e.message)));
+$("#aXlsxAll").addEventListener("click", () => exportAppraisalsXlsx(true).catch(e => toast(e.message)));
+$("#aPdf").addEventListener("click", () => printAppraisals(false).catch(e => toast(e.message)));
+$("#aPdfAll").addEventListener("click", () => printAppraisals(true).catch(e => toast(e.message)));
+window.addEventListener("afterprint", () => document.body.classList.remove("printing"));
