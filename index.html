@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=3">
+<link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
 
@@ -51,6 +51,8 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg><span>Daily tasks</span></button>
       <button class="tab" data-tab="recurring" aria-selected="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg><span>Recurring tasks</span></button>
+      <button class="tab" data-tab="sales" aria-selected="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg><span>Sales vs target</span></button>
       <button class="tab" data-tab="metrics" aria-selected="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-6"/></svg><span>Monthly metrics</span></button>
       <button class="tab" data-tab="quarter" aria-selected="false">
@@ -85,12 +87,13 @@
           </div>
         </div>
       </header>
+      <div class="urgentBar" id="urgentBar" hidden></div>
       <div class="kpis" id="kpis"></div>
       <div class="filters">
         <label class="field inline"><span>Person</span><select id="memberFilter"></select></label>
         <label class="field inline"><span>Status</span>
           <select id="statusFilter">
-            <option value="all">All</option><option value="pending">Pending</option><option value="overdue">Overdue</option><option value="ontime">Completed on time</option><option value="delayed">Completed late</option><option value="assigned">Assigned tasks</option><option value="unreviewed">Awaiting review</option>
+            <option value="all">All</option><option value="pending">Pending</option><option value="overdue">Overdue</option><option value="ontime">Completed on time</option><option value="delayed">Completed late</option><option value="assigned">Assigned tasks</option><option value="unreviewed">Awaiting review</option><option value="unverified">Completed, not yet verified</option>
           </select>
         </label>
       </div>
@@ -102,13 +105,15 @@
           <label class="field"><span>Category</span><select id="aCat"></select></label>
           <label class="field"><span>Due date</span><input type="date" id="aDate" required></label>
           <label class="field"><span>Due time <i>(optional)</i></span><input type="time" id="aTime"></label>
+          <label class="field"><span>Urgency</span><select id="aPri"><option value="normal">Normal</option><option value="high">High priority</option><option value="urgent">Urgent</option></select></label>
+          <label class="check"><input type="checkbox" id="aProof"> Ask for proof when completing</label>
           <button class="btn primary" type="submit" id="aSubmit">Assign task</button>
         </form>
         <p class="hint pad">The task stays on their list every day until it’s marked complete. If it’s completed after the due date and time, it’s recorded as late automatically. Tasks that repeat every day, week or month belong in Recurring tasks.</p>
       </details>
       <div class="tablewrap live">
         <table class="tasks">
-          <thead><tr><th style="width:200px">Person</th><th>Task</th><th style="width:170px">Status</th><th style="width:220px">Note / reason</th><th style="width:240px">Review</th></tr></thead>
+          <thead><tr><th>Task</th><th style="width:200px">Status</th><th style="width:260px">Finding / notes</th><th style="width:250px">Review</th></tr></thead>
           <tbody id="taskBody"></tbody>
         </table>
       </div>
@@ -138,10 +143,43 @@
         <div class="field inline"><span>Working days</span><div class="seg" id="workdays"></div></div>
       </div>
       <div class="tablewrap live">
-        <table style="min-width:900px">
-          <thead><tr><th style="width:220px">Applies to</th><th>Task</th><th style="width:170px">Repeats</th><th style="width:100px">Starts</th><th style="width:100px">Status</th><th style="width:80px"></th></tr></thead>
+        <table style="min-width:1100px">
+          <thead><tr><th style="width:200px">Applies to</th><th>Task</th><th style="width:150px">Repeats</th><th style="width:90px">Starts</th><th style="width:230px">Proof of work</th><th style="width:100px">Status</th><th style="width:80px"></th></tr></thead>
           <tbody id="rBody"></tbody>
         </table>
+      </div>
+    </section>
+
+    <!-- SALES VS TARGET -->
+    <section id="v-sales" class="view" hidden>
+      <header class="pageHead">
+        <div><p class="eyebrow">From Whatsales</p><h1>Sales vs target</h1></div>
+        <div class="toolbar">
+          <label class="field inline"><span>Month</span><input type="month" id="sMonth"></label>
+          <div class="field inline chanPick"><span>Channels</span><div class="seg multi" id="sChannels" role="group" aria-label="Channels"></div></div>
+          <label class="btn primary" id="sUploadBtn" hidden>Upload Whatsales file<input type="file" id="sFile" accept=".xlsx,.xls,.csv" hidden></label>
+        </div>
+      </header>
+      <div class="dataNote" id="sNote"></div>
+      <div class="kpis" id="sKpis"></div>
+      <div class="tablewrap live">
+        <table class="sales">
+          <thead><tr><th>Product line</th><th class="num">Target</th><th class="num">Sales</th><th style="width:200px">Achieved</th><th class="num">Units</th><th class="num">Margin</th><th class="num">TACoS</th><th style="width:130px">Status</th></tr></thead>
+          <tbody id="sBody"></tbody>
+        </table>
+      </div>
+      <details class="panel add" id="sTopBox">
+        <summary><span class="plus">+</span>Top products this month</summary>
+        <div class="scrollx"><table><thead><tr><th>Product</th><th>Brand</th><th>Channel</th><th>Line</th><th class="num">Sales</th><th class="num">Units</th><th class="num">Margin</th><th class="num">TACoS</th></tr></thead><tbody id="sTop"></tbody></table></div>
+      </details>
+      <div class="card" id="sTargetsCard" hidden>
+        <div><h2>Targets for <span id="sTargetsMonth"></span></h2><p class="hint">Monthly sales target (£) for each product line and channel. Leave blank if there is no target. Saves as you type.</p></div>
+        <div class="row"><button class="btn sm" id="sCopyPrev">Copy last month’s targets</button></div>
+        <div class="scrollx live"><table class="targets"><thead id="sTHead"></thead><tbody id="sTBody"></tbody></table></div>
+      </div>
+      <div class="card" id="sOwnersCard" hidden>
+        <div><h2>Product line owners</h2><p class="hint">Which product manager owns each product line. Each manager sees their own lines; their sales executives see the same lines. Product lines come from the Category column in Whatsales.</p></div>
+        <div class="ownersGrid live" id="sOwners"></div>
       </div>
     </section>
 
@@ -182,10 +220,10 @@
     <section id="v-team" class="view" hidden>
       <header class="pageHead"><div><p class="eyebrow">Admin</p><h1>Team &amp; logins</h1></div></header>
       <div class="card">
-        <p class="hint">Set each person’s work email and who they report to, then create their login. “Create login” emails them a link to set their own password. A manager can edit tasks, recurring tasks, ratings and comments only for the people who report to them.</p>
+        <p class="hint">Set each person’s work email and who they report to, then create their login. “Create login” emails them a link to set their own password. A manager or team lead can edit tasks, recurring tasks, ratings and comments only for the people below them; a product manager also covers their team leads’ members. Use “Also reports to” for someone who works for two managers.</p>
         <div class="scrollx live">
-          <table style="min-width:980px">
-            <thead><tr><th style="width:220px">Name</th><th style="width:200px">Role</th><th style="width:190px">Reports to</th><th>Login email</th><th style="width:230px"></th></tr></thead>
+          <table style="min-width:1270px;table-layout:fixed">
+            <thead><tr><th style="width:210px">Name</th><th style="width:170px">Level</th><th style="width:180px">Reports to</th><th style="width:180px">Also reports to</th><th style="width:240px">Login email</th><th style="width:250px"></th></tr></thead>
             <tbody id="pBody"></tbody>
           </table>
         </div>
@@ -198,7 +236,7 @@
       </div>
       <div class="card">
         <h2>Import data</h2>
-        <p class="hint">One-time import of the team, recurring tasks and task history from the Claude tracker. Choose <b>import-data.json</b>. Running it again does not duplicate anything.</p>
+        <p class="hint">Choose <b>team-update.json</b> to add the new team members, team leads and their channels. (The original <b>import-data.json</b> was the one-time first import.) Importing never duplicates anything, and it doesn’t touch task statuses.</p>
         <div class="row"><input type="file" id="importFile" accept=".json,application/json"><button class="btn" id="importBtn">Import</button></div>
         <p class="hint" id="importMsg" role="status"></p>
       </div>
@@ -211,6 +249,6 @@
 </div>
 
 <div class="toast" id="toast" hidden></div>
-<script type="module" src="app.js?v=3"></script>
+<script type="module" src="app.js?v=8"></script>
 </body>
 </html>
