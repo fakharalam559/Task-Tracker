@@ -500,7 +500,7 @@ $("#taskBody").addEventListener("click", async e => {
   const b = e.target.closest("[data-act]"); if (!b) return;
   if (b.dataset.act === "grp") { const k = b.dataset.k; S.collapsed.has(k) ? S.collapsed.delete(k) : S.collapsed.add(k); LS.collapsed = [...S.collapsed]; saveLS(); render(); return; }
   const id = b.dataset.id, t = S.tasks.get(id) || S.openTasks.get(id); if (!t) return;
-  if (b.dataset.act === "complete" && canUpdate(t.member) && t.kind === "bsr") { S.bsrOpen = id; missWarned = null; render(); setTimeout(() => { const f = document.querySelector("[data-bsr]"); f && f.focus(); }, 0); return; }
+  if (b.dataset.act === "complete" && canUpdate(t.member) && t.kind === "bsr") { S.tab = "ranks"; S.rkDate = t.date; S.rkWho = t.member === S.me ? "me" : t.member; syncSubs(); render(); setTimeout(() => { const f = document.querySelector("#rkDaily input[data-rk]"); f && f.focus(); }, 50); return; }
   if (b.dataset.act === "bsrCancel") { S.bsrOpen = null; render(); return; }
   if (b.dataset.act === "bsrSubmit" && canUpdate(t.member)) { await submitBsr(id, t); return; }
   if (b.dataset.act === "complete" && canUpdate(t.member)) {
@@ -1334,19 +1334,20 @@ $("#statusFilter").addEventListener("change", e => { S.status = e.target.value; 
 
 /* Don't redraw a table while someone is typing in it. */
 let pending = false;
-const editing = () => { const a = document.activeElement; return a && a.matches && a.matches("textarea,input[type=text],input[type=number]") && a.closest(".live,#taskBody,#mBody,#rBody,#pBody,#qDetail,#mReview,#aOut,#aKraBody"); };
+const editing = () => { const a = document.activeElement; return a && a.matches && a.matches("textarea,input[type=text],input[type=number]") && a.closest(".live,#taskBody,#mBody,#rBody,#pBody,#qDetail,#mReview,#aOut,#aKraBody,#rkDaily"); };
 document.addEventListener("focusout", () => setTimeout(() => { if (pending && !editing()) { pending = false; render(); } }, 0));
 function render() {
   if (!S.loaded.people) return;
   if (editing()) { pending = true; return; }
   document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === S.tab));
-  ["tasks", "recurring", "sales", "metrics", "quarter", "appraisal", "team"].forEach(t => $("#v-" + t).hidden = S.tab !== t);
+  ["tasks", "recurring", "sales", "ranks", "metrics", "quarter", "appraisal", "team"].forEach(t => $("#v-" + t).hidden = S.tab !== t);
   $("#apprTab").hidden = !canAppraise(); if (S.tab === "appraisal" && !canAppraise()) S.tab = "tasks";
   $("#sMonth").value = S.sMonth;
   $("#dateIn").value = S.date; $("#mMonth").value = S.mMonth;
   document.querySelectorAll("#rangeSeg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.range === S.range));
   renderUploadStatus(); maybeGenerateBsr();
   if (S.tab === "metrics") renderRanks();
+  renderRankDot(); if (S.tab === "ranks") renderRankTab();
   if (S.tab === "tasks") renderTasks(); else if (S.tab === "recurring") renderRecurring(); else if (S.tab === "sales") renderSales(); else if (S.tab === "metrics") renderMetrics(); else if (S.tab === "quarter") renderQuarter(); else if (S.tab === "appraisal") renderAppraisal(); else if (S.isAdmin) renderTeam();
   if (!S.preview) document.querySelectorAll("#addForm :is(input,select), #rForm :is(input,select), #mAdd").forEach(el => el.disabled = false);
   if (S.preview) document.querySelectorAll("#taskBody :is(input,textarea,button), #rBody :is(input,textarea,button), #mBody :is(input,button), #mReview :is(input,textarea), #qDetail :is(input,textarea), #addForm :is(input,select,button), #rForm :is(input,select,button), #workdays button, #mAdd").forEach(el => el.disabled = true);
@@ -1571,9 +1572,9 @@ function scoreKra(K, k, d, months) {
   if (src === "ranking") {
     const rs = months.map(m => d.rankT && d.rankT[m] ? { m, sc: rankScore(d.rankT[m], d.ranks[m], m) } : null).filter(x => x && x.sc);
     if (rs.length) {
-      const L = ["Listing ranks (monthly BSR target vs daily BSR entered):"];
+      const L = ["Listing ranks (market rank vs daily rank entered):"];
       for (const { m, sc } of rs) { L.push(`${moShort(m)}: ${sc.met} of ${sc.rows.length} listings on target · BSR entered on ${sc.entered} of ${sc.days} working days`);
-        sc.rows.forEach(r => L.push(`   ${r.name || r.id} (${r.id}): target ${bsrTxt(r.target)} · average ${bsrTxt(r.avg)} · best ${bsrTxt(r.best)}${r.met == null ? "" : r.met ? " ✓" : " ✗"}`)); }
+        sc.rows.forEach(r => L.push(`   ${r.name || r.id} (${r.id}): market rank ${bsrTxt(r.target)} · average ${bsrTxt(r.avg)} · best ${bsrTxt(r.best)}${r.met == null ? "" : r.met ? " ✓" : " ✗"}`)); }
       const vals = rs.map(x => x.sc.rating).filter(v => v != null), rr = vals.length ? vals.reduce((a, c) => a + c, 0) / vals.length : null;
       const final = rr == null ? rating : rating == null ? clampR(rr) : clampR(0.8 * rr + 0.2 * rating);
       const miss = rs.flatMap(x => x.sc.rows.filter(r => r.met === false).map(r => r.name || r.id)).filter((v, i, a) => a.indexOf(v) === i);
@@ -1862,7 +1863,7 @@ S.rankT = new Map(); S.rankTSubs = new Map(); S.ranks = new Map(); S.rankDSubs =
 const rkId = (m, k) => m + "__" + k;
 const cleanId = v => String(v ?? "").trim().replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
 function syncRankSubs() {
-  const ms = [...new Set([todayISO().slice(0, 7), S.mMonth])];
+  const ms = [...new Set([todayISO().slice(0, 7), S.mMonth, (S.rkDate || todayISO()).slice(0, 7)])];
   subscribeSet(S.rankT, S.rankTSubs, "rankTargets", "month", ms);
   subscribeSet(S.ranks, S.rankDSubs, "ranks", "month", ms);
 }
@@ -1928,10 +1929,9 @@ function confirmMissing(n) { if (missWarned === n) return true; missWarned = n; 
 /* ---------- Monthly metrics: listing ranks card ---------- */
 function renderRanks() {
   const k = S.mMember, m = S.mMonth, tDoc = S.rankT.get(rkId(m, k)), rDoc = S.ranks.get(rkId(m, k)), mg = !S.preview && (S.isAdmin || descendantsOf(S.me).size > 0);
-  $("#rkTools").hidden = !mg;
   $("#rkTitle").textContent = `Listing ranks · ${shortName(k)} · ${monthName(m)}`;
   const sc = rankScore(tDoc, rDoc, m);
-  if (!sc) { $("#rkSummary").innerHTML = ""; $("#rkBody").innerHTML = `<tr><td colspan="8" class="hint">No listings with rank targets for ${esc(monthName(m))}.${mg ? " Download the template, add each person's listings and monthly BSR targets, and upload it." : " Your manager uploads them."}</td></tr>`; return; }
+  if (!sc) { $("#rkSummary").innerHTML = ""; $("#rkBody").innerHTML = `<tr><td colspan="8" class="hint">No listings with market rank targets for ${esc(monthName(m))}.${mg ? " Upload them on the Listing ranks page." : " Your manager uploads them on the Listing ranks page."}</td></tr>`; return; }
   $("#rkSummary").innerHTML = `<div class="kpi ${sc.rating == null ? "" : sc.rating >= 9 ? "good" : sc.rating >= 7.5 ? "warn" : "bad"}"><b>${sc.rating == null ? "–" : sc.rating.toFixed(1)}</b><span>Rank score / 10</span></div>
     <div class="kpi"><b>${sc.met} / ${sc.rows.length}</b><span>Listings on target</span></div>
     <div class="kpi ${sc.coverage >= 0.95 ? "good" : sc.coverage >= 0.8 ? "warn" : "bad"}"><b>${sc.entered} / ${sc.days}</b><span>Days BSR entered</span></div>`;
@@ -1942,9 +1942,9 @@ function renderRanks() {
 /* Template: Employee | ASIN / SKU | Listing name | Channel | Product line | Monthly target BSR; month in B2. Pre-filled with this month's (or last month's) listings. */
 $("#rkTpl").addEventListener("click", async () => {
   try {
-    const XLSX = await loadXLSX(), m = S.mMonth, keys = (S.isAdmin ? sortedKeys([...S.people.keys()]) : sortedKeys([...descendantsOf(S.me)])).filter(k => P(k).active !== false && P(k).type !== "head");
-    const aoa = [["Listing rank targets"], ["Month", m], ["One row per listing. Target = the BSR the listing should average or beat this month (lower is better). Employee names must match the tracker."], [],
-      ["Employee", "ASIN / SKU", "Listing name", "Channel", "Product line", "Monthly target BSR"]];
+    const XLSX = await loadXLSX(), m = rkMonth(), keys = (S.isAdmin ? sortedKeys([...S.people.keys()]) : sortedKeys([...descendantsOf(S.me)])).filter(k => P(k).active !== false && P(k).type !== "head");
+    const aoa = [["Listing rank targets"], ["Month", m], ["One row per listing. Market rank = the BSR the listing should reach or beat this month (lower is better). Employee names must match the tracker."], [],
+      ["Employee", "ASIN / SKU", "Listing name", "Channel", "Product line", "Market rank (target BSR)"]];
     let prev = null; try { const pm = prevMonth(m); const snap = await getDocs(query(collection(db, "rankTargets"), where("month", "==", pm))); prev = new Map(snap.docs.map(d => [d.data().member, d.data().listings || []])); } catch (e) {}
     for (const k of keys) { const L = listingsOf(k, m).length ? listingsOf(k, m) : (prev && prev.get(k)) || [];
       if (L.length) L.forEach(l => aoa.push([P(k).name, l.id, l.name || "", chLabel(l.ch || "amazon"), l.line || "", l.target || ""])); else aoa.push([P(k).name, "", "", "Amazon", "", ""]); }
@@ -1958,7 +1958,7 @@ async function uploadRankTargets(file) {
   const low = r => (r || []).map(x => String(x ?? "").trim().toLowerCase()), hi = rows.findIndex(r => { const l = low(r); return l.includes("employee") && l.some(x => x.startsWith("asin")); });
   if (hi < 0) throw new Error("This isn't the rank targets template. Use “Download template” first.");
   const h = low(rows[hi]), col = p => h.findIndex(x => x.startsWith(p)), ci = { emp: col("employee"), id: col("asin"), name: col("listing"), ch: col("channel"), line: col("product line"), t: h.findIndex(x => x.includes("target")) };
-  let m = S.mMonth; for (const r of rows.slice(0, hi)) { const l = low(r), i = l.indexOf("month"); if (i >= 0) { const v = monthFrom(r.slice(i + 1).find(x => x != null && String(x).trim() !== "")); if (v) { m = v; break; } } }
+  let m = rkMonth(); for (const r of rows.slice(0, hi)) { const l = low(r), i = l.indexOf("month"); if (i >= 0) { const v = monthFrom(r.slice(i + 1).find(x => x != null && String(x).trim() !== "")); if (v) { m = v; break; } } }
   const byName = new Map([...S.people.entries()].map(([k, p]) => [p.name.trim().toLowerCase(), k])), out = new Map(), skipped = new Set();
   for (const r of rows.slice(hi + 1)) {
     const emp = String(r[ci.emp] ?? "").trim(), id = cleanId(r[ci.id]); if (!emp || !id) continue;
@@ -1969,14 +1969,74 @@ async function uploadRankTargets(file) {
   if (!out.size) throw new Error("No listings found for people you manage." + (skipped.size ? " Not matched or not your team: " + [...skipped].join(", ") : ""));
   for (const [k, L] of out) { const old = S.rankT.get(rkId(m, k)); await guard(setDoc(doc(db, "rankTargets", rkId(m, k)), { member: k, ...shared(k), month: m, listings: L, createdAt: (old && old.createdAt) || now(), updatedAt: now(), by: S.me })); }
   bsrChecked.clear(); if (S.aCache) S.aCache.clear();
-  if (S.mMonth !== m) { S.mMonth = m; syncSubs(); }
+  if (rkMonth() !== m) { if (S.tab === "ranks") S.rkDate = m === todayISO().slice(0, 7) ? todayISO() : m + "-01"; else S.mMonth = m; syncSubs(); }
   toast(`Saved ${[...out.values()].reduce((a, L) => a + L.length, 0)} listings for ${out.size} people (${monthName(m)}).` + (skipped.size ? ` Skipped: ${[...skipped].slice(0, 4).join(", ")}.` : ""));
 }
 $("#rkCopy").addEventListener("click", async () => {
-  const m = S.mMonth, pm = prevMonth(m);
+  const m = rkMonth(), pm = prevMonth(m);
   try { const snap = await getDocs(query(collection(db, "rankTargets"), where("month", "==", pm))); let n = 0;
     for (const d of snap.docs) { const x = d.data(), k = x.member; if (!(S.isAdmin || descendantsOf(S.me).has(k)) || S.rankT.get(rkId(m, k))) continue;
       await guard(setDoc(doc(db, "rankTargets", rkId(m, k)), { member: k, ...shared(k), month: m, listings: x.listings || [], createdAt: now(), updatedAt: now(), by: S.me })); n++; }
     toast(n ? `Copied last month's listings and targets for ${n} people. Adjust any targets that change.` : "Nothing to copy: no listings last month, or this month is already set."); bsrChecked.clear();
   } catch (e) { toast(e.message); }
 });
+
+/* ---------- Listing ranks page: market rank vs today's rank, entered by the assignee ---------- */
+S.rkDate = S.rkDate || todayISO(); S.rkWho = S.rkWho || "all";
+const rkMonth = () => S.tab === "ranks" ? S.rkDate.slice(0, 7) : S.mMonth;
+const rkPeople = () => (S.isAdmin ? sortedKeys([...S.people.keys()]) : treeOrder(S.me, new Set([S.me, ...descendantsOf(S.me)]))).filter(k => P(k).active !== false);
+const canEnterRank = k => !S.preview && (k === S.me || canManage(k));
+function rankDayOf(k, m, d) { const r = S.ranks.get(rkId(m, k)); return (r && r.days && r.days[d]) || {}; }
+function prevRankOf(k, m, d, id) { const r = S.ranks.get(rkId(m, k)); if (!r || !r.days) return null; const ds = Object.keys(r.days).filter(x => x < d && r.days[x] && +r.days[x][id] > 0).sort(); return ds.length ? { d: ds[ds.length - 1], v: +r.days[ds[ds.length - 1]][id] } : null; }
+function renderRankTab() {
+  const d = S.rkDate, m = d.slice(0, 7), mg = !S.preview && (S.isAdmin || descendantsOf(S.me).size > 0), all = rkPeople();
+  $("#rkDate").value = d; $("#rkTools").hidden = !mg;
+  $("#rkToolsNote").textContent = `Upload each person's listings with the market rank (BSR) they should reach in ${monthName(m)}. Managers upload for their own team.`;
+  const withL = all.filter(k => listingsOf(k, m).length);
+  $("#rkWho").innerHTML = `<option value="all" ${S.rkWho === "all" ? "selected" : ""}>${S.isAdmin || descendantsOf(S.me).size ? "Everyone I can see" : "Me"}</option>` + (descendantsOf(S.me).size || S.isAdmin ? withL.map(k => `<option value="${k}" ${S.rkWho === k ? "selected" : ""}>${esc(k === S.me ? P(k).name + " (me)" : P(k).name)}</option>`).join("") : "");
+  const keys = S.rkWho === "all" || S.rkWho === "me" ? (S.rkWho === "me" ? [S.me] : withL) : withL.filter(k => k === S.rkWho);
+  const isToday = d === todayISO(), future = d > todayISO(), wd = workdays().includes(parse(d).getDay());
+  $("#rkTodayHead").textContent = isToday ? "Today's rank" : "Rank on " + fmtDate(d); $("#rkPrevHead").textContent = "Previous entry";
+  let total = 0, entered = 0, onT = 0, html = "";
+  for (const k of keys) {
+    const L = listingsOf(k, m); if (!L.length) continue; const day = rankDayOf(k, m, d), can = canEnterRank(k) && !future;
+    const done = L.filter(l => +day[l.id] > 0).length; total += L.length; entered += done;
+    html += `<tr class="groupHead ${k === S.me ? "mine" : ""}"><td colspan="5"><div class="gh">${avatar(P(k).name)}<div class="ghWho"><div class="ghName">${esc(k === S.me ? "My listings" : P(k).name)}</div><div class="ghSub">${esc(P(k).role || "")}</div></div>
+      <div class="ghStats"><span class="chip ${done === L.length ? "ontime" : done ? "pending" : "overdue"}">${done} of ${L.length} entered</span></div></div></td></tr>`;
+    html += L.map(l => { const v = +day[l.id] || null, pv = prevRankOf(k, m, d, l.id), t = +l.target || null, met = v && t ? v <= t : null;
+      if (met) onT++;
+      const trend = v && pv ? (v < pv.v ? `<span class="trend up" title="Better than previous">▲ ${(pv.v - v).toLocaleString("en-GB")}</span>` : v > pv.v ? `<span class="trend down" title="Worse than previous">▼ ${(v - pv.v).toLocaleString("en-GB")}</span>` : `<span class="trend">＝</span>`) : "";
+      return `<tr><td><div class="ttl">${esc(l.name || l.id)}</div><span class="cat">${esc(l.id)}</span> <span class="cat">${esc(chLabel(l.ch || "amazon"))}</span>${l.line ? ` <span class="cat">${esc(l.line)}</span>` : ""}</td>
+        <td class="num"><b>${bsrTxt(t)}</b></td>
+        <td class="num">${pv ? bsrTxt(pv.v) + `<div class="hint">${esc(fmtDate(pv.d))}</div>` : "–"}</td>
+        <td>${can ? `<div class="rkIn"><input type="number" min="1" step="1" inputmode="numeric" data-rk="${esc(l.id)}" data-rkm="${k}" value="${v ?? ""}" placeholder="${future ? "–" : "Enter rank"}">${trend}</div>` : `<b>${bsrTxt(v)}</b> ${trend}`}</td>
+        <td>${met == null ? `<span class="chip nt">${v ? "No target" : "Not entered"}</span>` : met ? `<span class="chip ok">At or better</span>` : `<span class="chip behind">${Math.round((v / t - 1) * 100)}% worse</span>`}</td></tr>`; }).join("");
+  }
+  $("#rkDaily").innerHTML = html || `<tr><td colspan="5"><div class="empty-state"><b>No listings for ${esc(monthName(m))}</b>${mg ? "Download the template above, add each person's listings with their market rank, and upload it." : "Your manager hasn't uploaded your listings and market ranks yet."}</div></td></tr>`;
+  $("#rkKpis").innerHTML = total ? `<div class="kpi ${entered === total ? "good" : future || !wd ? "" : "bad"}"><b>${entered} / ${total}</b><span>Ranks entered ${isToday ? "today" : "on " + esc(fmtDate(d))}${wd ? "" : " (not a working day)"}</span></div>
+    <div class="kpi ${entered ? (onT / entered >= 0.8 ? "good" : onT / entered >= 0.5 ? "warn" : "bad") : ""}"><b>${entered ? onT + " / " + entered : "–"}</b><span>At or better than market rank</span></div>` : "";
+}
+/* Dot on the sidebar: red while my own listings for today still need a rank. */
+function renderRankDot() {
+  const dot = $("#rkDot"); if (!dot || !S.me) return; const d = todayISO(), m = d.slice(0, 7), L = listingsOf(S.me, m);
+  if (!L.length || S.preview || !workdays().includes(parse(d).getDay())) { dot.hidden = true; return; }
+  const day = rankDayOf(S.me, m, d), left = L.filter(l => !(+day[l.id] > 0)).length;
+  dot.hidden = false; dot.className = "upDot " + (left ? "bad" : "ok"); dot.title = left ? left + " listing ranks still to enter today" : "Today's ranks entered";
+}
+$("#rkDaily").addEventListener("change", async e => {
+  const el = e.target; if (!el.dataset.rk) return; const k = el.dataset.rkm, d = S.rkDate, m = d.slice(0, 7); if (!canEnterRank(k)) return;
+  const v = el.value === "" ? null : Math.max(1, Math.round(+el.value));
+  try {
+    await guard(setDoc(doc(db, "ranks", rkId(m, k)), { member: k, ...shared(k), month: m, days: { [d]: { [el.dataset.rk]: v } }, updatedAt: now() }, { merge: true }));
+    // When every listing has a rank for the day, the daily BSR task completes itself.
+    const L = listingsOf(k, m), day = { ...rankDayOf(k, m, d), [el.dataset.rk]: v }, n = L.filter(l => +day[l.id] > 0).length;
+    const tid = "bsr_" + k + "_" + d, t = S.tasks.get(tid) || (await getDoc(doc(db, "tasks", tid)).then(s => s.exists() ? s.data() : null).catch(() => null));
+    if (t && !isDone(t) && n === L.length) await completeTask(tid, t, { proofNote: `Ranks entered for all ${n} listings` });
+  } catch (err) {}
+});
+$("#rkDate").addEventListener("change", e => { if (e.target.value) { S.rkDate = e.target.value; syncSubs(); render(); } });
+$("#rkPrev").addEventListener("click", () => { S.rkDate = addDays(S.rkDate, -1); syncSubs(); render(); });
+$("#rkNext").addEventListener("click", () => { S.rkDate = addDays(S.rkDate, 1); syncSubs(); render(); });
+$("#rkToday").addEventListener("click", () => { S.rkDate = todayISO(); syncSubs(); render(); });
+$("#rkWho").addEventListener("change", e => { S.rkWho = e.target.value; render(); });
+$("#rkGo").addEventListener("click", () => { S.tab = "ranks"; S.rkDate = S.mMonth === todayISO().slice(0, 7) ? todayISO() : S.mMonth + "-01"; S.rkWho = S.mMember === S.me ? "all" : S.mMember; syncSubs(); render(); });

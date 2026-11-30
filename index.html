@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=15">
+<link rel="stylesheet" href="styles.css?v=16">
 </head>
 <body>
 
@@ -53,6 +53,8 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg><span>Recurring tasks</span></button>
       <button class="tab" data-tab="sales" aria-selected="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg><span>Sales vs target</span><i class="upDot" id="upDot" hidden></i></button>
+      <button class="tab" data-tab="ranks" aria-selected="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l5-5 4 4 8-8"/><path d="M14 8h6v6"/></svg><span>Listing ranks</span><i class="upDot" id="rkDot" hidden></i></button>
       <button class="tab" data-tab="metrics" aria-selected="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-6"/></svg><span>Monthly metrics</span></button>
       <button class="tab" data-tab="quarter" aria-selected="false">
@@ -188,6 +190,28 @@
     </section>
 
     <!-- METRICS -->
+    <!-- LISTING RANKS -->
+    <section id="v-ranks" class="view" hidden>
+      <header class="pageHead">
+        <div><p class="eyebrow">Daily BSR</p><h1>Listing ranks</h1></div>
+        <div class="toolbar" style="flex-wrap:wrap">
+          <div class="dateNav"><button class="iconbtn" id="rkPrev" type="button" aria-label="Previous day">‹</button><input type="date" id="rkDate" aria-label="Date"><button class="iconbtn" id="rkNext" type="button" aria-label="Next day">›</button><button class="btn" id="rkToday" type="button">Today</button></div>
+          <label class="field inline"><span>Person</span><select id="rkWho"></select></label>
+        </div>
+      </header>
+      <div class="card" id="rkTools" hidden>
+        <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px"><div><h2>Market rank targets</h2><p class="hint" id="rkToolsNote">Upload each person's listings with the market rank (BSR) they should reach this month.</p></div>
+        <div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn sm" id="rkTpl" type="button">Download template</button><label class="btn primary sm">Upload rank targets<input type="file" id="rkFile" accept=".xlsx,.xls,.csv" hidden></label><button class="btn ghost sm" id="rkCopy" type="button">Copy last month</button></div></div>
+      </div>
+      <div class="kpis" id="rkKpis"></div>
+      <div class="tablewrap live">
+        <table class="ranks" style="min-width:860px">
+          <thead><tr><th>Product</th><th class="num" style="width:130px">Market rank</th><th class="num" style="width:130px" id="rkPrevHead">Previous</th><th style="width:170px" id="rkTodayHead">Today's rank</th><th style="width:150px">vs market rank</th></tr></thead>
+          <tbody id="rkDaily"></tbody>
+        </table>
+      </div>
+    </section>
+
     <section id="v-metrics" class="view" hidden>
       <header class="pageHead">
         <div><p class="eyebrow">Targets and actuals</p><h1>Monthly metrics</h1></div>
@@ -209,10 +233,10 @@
         <div class="card live" id="mReview"></div>
       </div>
       <div class="card flush">
-        <div class="cardhead" style="flex-wrap:wrap;gap:10px"><div><h2 id="rkTitle">Listing ranks</h2><p class="hint">Managers upload each person's listings with a monthly BSR target. The person gets a daily task to enter today's BSR; at month end the tracker scores it for the Listing Rankings KRA.</p></div>
-          <div class="row" id="rkTools" style="flex-wrap:wrap;gap:8px"><button class="btn sm" id="rkTpl" type="button">Download template</button><label class="btn primary sm">Upload rank targets<input type="file" id="rkFile" accept=".xlsx,.xls,.csv" hidden></label><button class="btn ghost sm" id="rkCopy" type="button">Copy last month</button></div></div>
+        <div class="cardhead" style="flex-wrap:wrap;gap:10px"><div><h2 id="rkTitle">Listing ranks</h2><p class="hint">Monthly summary of the daily ranks entered on the Listing ranks page, against each listing's market rank target. Used for the Listing Rankings KRA.</p></div>
+          <button class="btn sm" id="rkGo" type="button">Open Listing ranks</button></div>
         <div class="kpis" id="rkSummary" style="padding:0 20px"></div>
-        <div class="scrollx"><table style="min-width:820px"><thead><tr><th>Listing</th><th>Channel</th><th class="num">Target BSR</th><th class="num">Average</th><th class="num">Best</th><th class="num">Latest</th><th class="num">Days</th><th>Status</th></tr></thead><tbody id="rkBody"></tbody></table></div>
+        <div class="scrollx"><table style="min-width:820px"><thead><tr><th>Listing</th><th>Channel</th><th class="num">Market rank</th><th class="num">Average</th><th class="num">Best</th><th class="num">Latest</th><th class="num">Days</th><th>Status</th></tr></thead><tbody id="rkBody"></tbody></table></div>
       </div>
     </section>
 
@@ -302,6 +326,6 @@
 </div>
 
 <div class="toast" id="toast" hidden></div>
-<script type="module" src="app.js?v=15"></script>
+<script type="module" src="app.js?v=16"></script>
 </body>
 </html>

@@ -424,3 +424,12 @@ tr.autoRow .neg{color:#B91C1C}
 .bsrList label span{display:flex;flex-direction:column;min-width:0}
 .bsrList small{color:var(--muted);font-size:11px}
 .bsrList input{width:96px;flex:none}
+
+/* Listing ranks page */
+table.ranks td{vertical-align:middle}
+.rkIn{display:flex;gap:8px;align-items:center}
+.rkIn input{width:110px}
+.trend{font:600 11px "JetBrains Mono",monospace;color:var(--muted);white-space:nowrap}
+.trend.up{color:#15803D}
+.trend.down{color:#B91C1C}
+.ghStats{margin-left:auto}
