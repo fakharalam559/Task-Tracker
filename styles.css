@@ -416,3 +416,11 @@ tr.autoRow td{background:rgba(91,91,240,.04)}
 .chip.auto{background:var(--accent-soft);color:var(--accent);font-size:11px;margin-left:6px;white-space:nowrap}
 tr.autoRow .pos{color:#15803D}
 tr.autoRow .neg{color:#B91C1C}
+
+/* daily BSR entry */
+.bsrBox{min-width:260px}
+.bsrList{display:grid;gap:8px;margin:6px 0 8px}
+.bsrList label{display:flex;gap:6px 10px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-bottom:1px dashed var(--line);padding-bottom:6px}
+.bsrList label span{display:flex;flex-direction:column;min-width:0}
+.bsrList small{color:var(--muted);font-size:11px}
+.bsrList input{width:96px;flex:none}

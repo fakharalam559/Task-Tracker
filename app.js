@@ -15,10 +15,10 @@ const CATS = ["Sales target","Listing ranking","Catalog / listings","Account hea
 /* Sales, margin and TACoS metrics are filled automatically from Whatsales (see autoMetrics); these are the ones people enter. */
 const METRIC_TEMPLATES = {
   head: ["Account health across accounts"],
-  pm: ["Key listing rank","Stock-outs / inventory health"],
+  pm: ["Stock-outs / inventory health"],
   ppc: ["ACoS %","Ad-attributed sales"],
   ppcexec: ["ACoS %","Campaigns optimised","Wasted spend cut"],
-  exec: ["Key listing BSR / rank","Account health (LDR, TDR, overdue orders)","FBA reimbursements recovered"]
+  exec: ["Account health (LDR, TDR, overdue orders)","FBA reimbursements recovered"]
 };
 const DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 const DAYS_LONG = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
@@ -180,6 +180,7 @@ function stopAll() {
   S.rSubs.forEach(s => s.unsub()); S.rSubs.clear(); S.mSubs.forEach(s => s.unsub()); S.mSubs.clear();
   S.openSubs.forEach(s => s.unsub()); S.openSubs.clear(); S.openTasks.clear(); S.preview = false; S.realMe = null; document.body.classList.remove("previewing");
   S.sumSubs.forEach(s => s.unsub()); S.sumSubs.clear(); S.summaries.clear(); summaryRun = false;
+  [S.rankTSubs, S.rankDSubs].forEach(m => { if (m) { m.forEach(s => s.unsub()); m.clear(); } }); if (S.rankT) { S.rankT.clear(); S.ranks.clear(); bsrChecked.clear(); }
   (S.aUnsubs || []).forEach(u => u()); S.aUnsubs = []; S.aMember = null; S.aKras = null; S.aDoc = null; if (S.aCache) S.aCache.clear();
   S.tasks.clear(); S.reviews.clear(); S.metrics.clear(); S.gen.clear(); S.recurring.clear(); S.people.clear();
   Object.keys(S.loaded).forEach(k => S.loaded[k] = false);
@@ -202,7 +203,7 @@ function startApp() {
   syncSales(); S.staticUnsubs.push(() => { salesUnsubs.forEach(u => u()); salesUnsubs = []; });
   watchUploadStatus(); S.staticUnsubs.push(() => { if (upUnsub) upUnsub(); upUnsub = null; upMonth = null; });
   S.staticUnsubs.push(onSnapshot(doc(db, "settings", "main"), snap => {
-    S.settings = snap.exists() ? snap.data() : {}; S.loaded.settings = true; maybeGenerate(); maybeSyncLines(); maybeBuildSummaries(); syncSubs(); render();
+    S.settings = snap.exists() ? snap.data() : {}; S.loaded.settings = true; maybeGenerate(); maybeSyncLines(); maybeBuildSummaries(); watchUploadStatus(); syncSubs(); render();
   }, () => { S.loaded.settings = true; }));
   const t = setInterval(() => { if (document.visibilityState === "visible") { maybeGenerate(); watchUploadStatus(); renderUploadStatus(); } }, 15 * 60 * 1000);
   S.staticUnsubs.push(() => clearInterval(t));
@@ -261,6 +262,7 @@ function syncSubs() {
   ]);
   subscribeSet(S.metrics, S.mSubs, "metrics", "q", qs);
   subscribeSet(S.summaries, S.sumSubs, "summary", S.tab === "quarter" ? periodYears().map(y => ({ key: "year=" + y, f: [["year", y]] })) : []);
+  syncRankSubs();
 }
 function subscribeGen() {
   if (S._genSub) return;
@@ -419,6 +421,7 @@ function statusCell(t, can) {
     : isOverdue(t) ? `<span class="chip overdue">Overdue</span>` : `<span class="chip pending">Pending</span>`;
   const when = isDone(t) ? (t.completedAt ? `<span class="due">Done ${fmtDate(iso(new Date(t.completedAt)))}, ${fmtTime(new Date(t.completedAt).toTimeString().slice(0, 5))}</span>` : "")
     : `<span class="due ${isOverdue(t) ? "late" : ""}">${dueLabel(t)}</span>`;
+  if (can && t.kind === "bsr" && S.bsrOpen === t.id) return bsrPanel(t);
   if (can && S.proofOpen === t.id) {
     const pr = taskProof(t);
     return `<div class="status proofBox"><span class="due">${esc(pr.prompt)}</span>
@@ -497,6 +500,9 @@ $("#taskBody").addEventListener("click", async e => {
   const b = e.target.closest("[data-act]"); if (!b) return;
   if (b.dataset.act === "grp") { const k = b.dataset.k; S.collapsed.has(k) ? S.collapsed.delete(k) : S.collapsed.add(k); LS.collapsed = [...S.collapsed]; saveLS(); render(); return; }
   const id = b.dataset.id, t = S.tasks.get(id) || S.openTasks.get(id); if (!t) return;
+  if (b.dataset.act === "complete" && canUpdate(t.member) && t.kind === "bsr") { S.bsrOpen = id; missWarned = null; render(); setTimeout(() => { const f = document.querySelector("[data-bsr]"); f && f.focus(); }, 0); return; }
+  if (b.dataset.act === "bsrCancel") { S.bsrOpen = null; render(); return; }
+  if (b.dataset.act === "bsrSubmit" && canUpdate(t.member)) { await submitBsr(id, t); return; }
   if (b.dataset.act === "complete" && canUpdate(t.member)) {
     if (taskProof(t).on && !t.proofNote) { S.proofOpen = id; render(); setTimeout(() => $("#pf-note") && $("#pf-note").focus(), 0); return; }
     await completeTask(id, t, {});
@@ -900,7 +906,7 @@ async function maybeSyncLines() {
 }
 async function relinkMember(k) {
   const ms = managersOf(k); let total = 0;
-  for (const coll of ["tasks", "reviews", "metrics", "gen", "recurring", "summary", "kras", "appraisal"]) {
+  for (const coll of ["tasks", "reviews", "metrics", "gen", "recurring", "summary", "kras", "appraisal", "rankTargets", "ranks"]) {
     const snap = await getDocs(query(collection(db, coll), where("member", "==", k)));
     let batch = writeBatch(db), n = 0;
     for (const d of snap.docs) {
@@ -1001,10 +1007,13 @@ async function saveTargets(m, cells) {
   for (const [id, { o, cells: c }] of byDoc) await guard(setDoc(doc(db, "targets", id), o ? { month: m, pm: o, cells: c, updatedAt: now(), by: S.me } : { month: m, cells: c, updatedAt: now(), by: S.me }, { merge: true }));
   return [...byDoc.values()].reduce((a, x) => a + Object.keys(x.cells).length, 0);
 }
-/* ---------- Whatsales upload status: green when yesterday's sales are in, red when they aren't ---------- */
+/* ---------- Whatsales upload status: green when the expected day's sales are in, red when they aren't ----------
+   Whatsales data settles after a couple of days, so the team uploads with a lag: on the 30th they upload the 27th (lag 3). */
+const salesLag = () => { const v = +((S.settings || {}).salesLag); return v >= 1 && v <= 7 ? v : 3; };
+const expectedDay = () => addDays(todayISO(), -salesLag());
 let upUnsub = null, upMonth = null, upDocs = [];
 function watchUploadStatus() {
-  const m = addDays(todayISO(), -1).slice(0, 7); if (m === upMonth) return;
+  const m = expectedDay().slice(0, 7); if (m === upMonth) return;
   if (upUnsub) upUnsub(); upMonth = m; upDocs = [];
   upUnsub = onSnapshot(query(collection(db, "sales"), where("month", "==", m)), snap => { metricSales.clear(); upDocs = snap.docs.map(d => ({ id: d.id, from: d.data().from, to: d.data().to, uploadedBy: d.data().uploadedBy, uploadedAt: d.data().uploadedAt })); renderUploadStatus(); }, () => {});
 }
@@ -1016,27 +1025,29 @@ function coveredDays(docs, m) {
   return out;
 }
 function uploadState() {
-  const y = addDays(todayISO(), -1), cov = coveredDays(upDocs, y.slice(0, 7)), hit = cov.get(y);
+  const y = expectedDay(), cov = coveredDays(upDocs, y.slice(0, 7)), hit = cov.get(y);
   return { y, ok: !!hit, by: hit && hit.uploadedBy, at: hit && hit.uploadedAt, cov };
 }
 const timeOf = ts => { try { const d = new Date(ts); return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) + (iso(d) === todayISO() ? "" : " on " + fmtDate(iso(d))); } catch (e) { return ""; } };
 function renderUploadStatus() {
   if (!S.loaded.people || !upMonth) return;
   const st = uploadState(), dot = $("#upDot");
-  dot.hidden = false; dot.className = "upDot " + (st.ok ? "ok" : "bad"); dot.title = st.ok ? "Yesterday's Whatsales sales are uploaded" : "Yesterday's Whatsales sales are not uploaded yet";
+  dot.hidden = false; dot.className = "upDot " + (st.ok ? "ok" : "bad"); dot.title = "Whatsales sales for " + fmtDate(st.y) + (st.ok ? " are uploaded" : " are not uploaded yet");
   const msg = st.ok
     ? `<span class="light ok"></span><div><b>Whatsales uploaded for ${esc(fmtDate(st.y))}</b><span>${st.by ? "By " + esc(P(st.by).name) : ""}${st.at ? " at " + esc(timeOf(st.at)) : ""}. Sales vs target is up to date.</span></div>`
-    : `<span class="light bad"></span><div><b>Whatsales not uploaded for ${esc(fmtDate(st.y))}</b><span>${canUploadSales() ? "Export yesterday's Product Performance from Whatsales and upload it on Sales vs target." : "Sales vs target isn't up to date yet. A product manager needs to upload yesterday's file."}</span></div>${canUploadSales() ? `<button class="btn sm primary" data-goupload="1" type="button">Upload now</button>` : ""}`;
+    : `<span class="light bad"></span><div><b>Whatsales not uploaded for ${esc(fmtDate(st.y))}</b><span>${canUploadSales() ? "Export Product Performance for " + esc(fmtDate(st.y)) + " from Whatsales and upload it on Sales vs target." : "Sales vs target isn't up to date yet. A product manager needs to upload the " + esc(fmtDate(st.y)) + " file."}</span></div>${canUploadSales() ? `<button class="btn sm primary" data-goupload="1" type="button">Upload now</button>` : ""}`;
   // day strip for the month on the Sales page
   const m = st.y.slice(0, 7), len = monthLen(m), last = +st.y.slice(8);
   let strip = ""; for (let i = 1; i <= len; i++) { const d = m + "-" + pad(i), hit = st.cov.get(d), fut = i > last;
     strip += `<i class="day ${fut ? "fut" : hit ? "ok" : "bad"}" title="${esc(fmtDate(d))}: ${fut ? "not yet" : hit ? "uploaded" + (hit.uploadedBy ? " by " + P(hit.uploadedBy).name : "") : "missing"}">${i}</i>`; }
   const missing = [...Array(last).keys()].map(i => m + "-" + pad(i + 1)).filter(d => !st.cov.has(d)).length;
   const sEl = $("#upSales"); sEl.hidden = false; sEl.className = "uploadStatus " + (st.ok ? "ok" : "bad");
-  sEl.innerHTML = msg + `<div class="days"><span class="hint">${esc(monthName(m))}: ${missing ? missing + " day" + (missing > 1 ? "s" : "") + " missing" : "every day uploaded"}</span><div class="strip">${strip}</div></div>`;
+  const lagCtl = S.isAdmin && !S.preview ? ` · <label>Upload lag <select id="lagSel">${[1, 2, 3, 4, 5].map(n => `<option value="${n}" ${n === salesLag() ? "selected" : ""}>${n} day${n > 1 ? "s" : ""}</option>`).join("")}</select></label>` : "";
+  sEl.innerHTML = msg + `<div class="days"><span class="hint">${esc(monthName(m))}: ${missing ? missing + " day" + (missing > 1 ? "s" : "") + " missing" : "every day uploaded"} · today the team uploads ${esc(fmtDate(st.y))} (${salesLag()}-day lag)${lagCtl}</span><div class="strip">${strip}</div></div>`;
   const tEl = $("#upTasks"); tEl.hidden = st.ok || !canUploadSales(); tEl.className = "uploadStatus bad compact"; tEl.innerHTML = st.ok ? "" : msg;
 }
-document.addEventListener("click", e => { if (e.target.closest("[data-goupload]")) { S.tab = "sales"; S.sMonth = addDays(todayISO(), -1).slice(0, 7); syncSales(); render(); setTimeout(() => $("#sFile").click(), 50); } });
+document.addEventListener("change", async e => { if (e.target.id !== "lagSel" || !S.isAdmin) return; try { await guard(setDoc(doc(db, "settings", "main"), { salesLag: +e.target.value }, { merge: true })); toast("Upload lag set to " + e.target.value + " days."); } catch (err) {} });
+document.addEventListener("click", e => { if (e.target.closest("[data-goupload]")) { S.tab = "sales"; S.sMonth = expectedDay().slice(0, 7); syncSales(); render(); setTimeout(() => $("#sFile").click(), 50); } });
 
 /* Month-to-date = the latest "1st of month to X" upload plus any single days after it; otherwise all single-day uploads. */
 function monthAgg(src, month) {
@@ -1091,7 +1102,8 @@ function renderSales() {
   const m = S.sMonth, agg = monthAgg(), vis = visibleOwners(), allCh = !S.sChannels.size;
   $("#sUploadBtn").hidden = !canUploadSales();
   const len = monthLen(m), cur = todayISO().slice(0, 7);
-  const daysDone = m < cur ? len : agg.to ? +agg.to.slice(8) : 0, paceFrac = daysDone / len;
+  // Progress is measured up to the day the team should have uploaded by now (today minus the upload lag).
+  const ed = expectedDay(), daysDone = ed.slice(0, 7) > m ? len : ed.slice(0, 7) < m ? 0 : +ed.slice(8), paceFrac = daysDone / len;
   $("#sNote").innerHTML = agg.uploads
     ? `Data up to <b>${fmtDate(agg.to)}</b> · ${agg.uploads} upload${agg.uploads > 1 ? "s" : ""} this month${agg.last && agg.last.uploadedBy ? " · last by " + esc(P(agg.last.uploadedBy).name) : ""} · progress is compared with ${daysDone} of ${len} days`
     + (agg.covered < daysDone ? ` <span class="chip flag">⚑ Only ${agg.covered} of ${daysDone} days uploaded. Upload a 1st–${daysDone}${["th","st","nd","rd"][(daysDone % 10 > 3 || [11,12,13].includes(daysDone)) ? 0 : daysDone % 10]} ${monthName(m).split(" ")[0]} export for the full picture.</span>` : "")
@@ -1172,7 +1184,7 @@ async function uploadSales(file) {
   let from = null, to = null;
   for (const r of rows.slice(0, hi)) { const t = String((r || [])[0] || ""); const mm = t.match(/Report Date Range:\s*(.+?)\s+to\s+(.+)$/i); if (mm) { from = parseWhatsalesDate(mm[1]); to = parseWhatsalesDate(mm[2]); } }
   if (!from || !to) throw new Error("Couldn't find the report date range at the top of the file.");
-  if (from.slice(0, 7) !== to.slice(0, 7)) throw new Error("The file covers more than one month. Export one day, or the 1st of the month to yesterday.");
+  if (from.slice(0, 7) !== to.slice(0, 7)) throw new Error("The file covers more than one month. Export one day, or the 1st of the month to a single day.");
   if (from !== to && !from.endsWith("-01")) throw new Error("Export either a single day, or from the 1st of the month. This file covers " + fmtDate(from) + " to " + fmtDate(to) + ".");
   const h = rows[hi], col = n => h.indexOf(n);
   const ci = { ch: col("Platform"), sku: col("Linnworks SKU"), parent: col("Parent"), cat: col("Category"), title: col("Title"), rev: col("Total Revenue"), units: col("Total Units Sold"), ad: col("Ad Spend"), profit: col("Est Profit After VAT") };
@@ -1272,8 +1284,8 @@ $("#sOwners").addEventListener("change", async e => {
 
 /* ---------------- preview as another person (admin only) ---------------- */
 function resetDataSubs() {
-  [S.taskSubs, S.rSubs, S.mSubs, S.openSubs, S.sumSubs].forEach(m => { m.forEach(s => s.unsub()); m.clear(); });
-  S.tasks.clear(); S.reviews.clear(); S.metrics.clear(); S.openTasks.clear(); S.summaries.clear();
+  [S.taskSubs, S.rSubs, S.mSubs, S.openSubs, S.sumSubs, S.rankTSubs, S.rankDSubs].forEach(m => { m.forEach(s => s.unsub()); m.clear(); });
+  S.tasks.clear(); S.reviews.clear(); S.metrics.clear(); S.openTasks.clear(); S.summaries.clear(); S.rankT.clear(); S.ranks.clear(); bsrChecked.clear();
 }
 function setPreview(k) {
   const real = S.realMe || S.me;
@@ -1333,7 +1345,8 @@ function render() {
   $("#sMonth").value = S.sMonth;
   $("#dateIn").value = S.date; $("#mMonth").value = S.mMonth;
   document.querySelectorAll("#rangeSeg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.range === S.range));
-  renderUploadStatus();
+  renderUploadStatus(); maybeGenerateBsr();
+  if (S.tab === "metrics") renderRanks();
   if (S.tab === "tasks") renderTasks(); else if (S.tab === "recurring") renderRecurring(); else if (S.tab === "sales") renderSales(); else if (S.tab === "metrics") renderMetrics(); else if (S.tab === "quarter") renderQuarter(); else if (S.tab === "appraisal") renderAppraisal(); else if (S.isAdmin) renderTeam();
   if (!S.preview) document.querySelectorAll("#addForm :is(input,select), #rForm :is(input,select), #mAdd").forEach(el => el.disabled = false);
   if (S.preview) document.querySelectorAll("#taskBody :is(input,textarea,button), #rBody :is(input,textarea,button), #mBody :is(input,button), #mReview :is(input,textarea), #qDetail :is(input,textarea), #addForm :is(input,select,button), #rForm :is(input,select,button), #workdays button, #mAdd").forEach(el => el.disabled = true);
@@ -1423,10 +1436,12 @@ function watchAppraisal() {
 async function loadApprData(k, q, fresh) {
   const key = k + "|" + q; if (!fresh && S.aCache.has(key)) return S.aCache.get(key);
   const months = qMonths(q).filter(m => m <= todayISO().slice(0, 7));
-  const out = { months, sum: {}, sales: {}, targets: {}, metrics: {}, mrev: {} };
+  const out = { months, sum: {}, sales: {}, targets: {}, metrics: {}, mrev: {}, rankT: {}, ranks: {} };
   const shared = S.aCache.get("sales|" + q) || {};
   await Promise.all(months.map(async m => {
     const [sm, mt, mr] = await Promise.all([getDoc(doc(db, "summary", m + "__" + k)).catch(() => null), getDoc(doc(db, "metrics", mId(k, m))).catch(() => null), getDoc(doc(db, "reviews", "m_" + k + "_" + m)).catch(() => null)]);
+    const [rt, rd] = await Promise.all([getDoc(doc(db, "rankTargets", rkId(m, k))).catch(() => null), getDoc(doc(db, "ranks", rkId(m, k))).catch(() => null)]);
+    out.rankT[m] = rt && rt.exists() ? rt.data() : null; out.ranks[m] = rd && rd.exists() ? rd.data() : null;
     out.sum[m] = sm && sm.exists() ? sm.data() : null; out.metrics[m] = mt && mt.exists() ? mt.data().items || [] : []; out.mrev[m] = mr && mr.exists() ? mr.data() : {};
     if (!shared[m]) {
       const [sd, td] = await Promise.all([getDocs(query(collection(db, "sales"), where("month", "==", m))), getDocs(query(collection(db, "targets"), where("month", "==", m)))]);
@@ -1553,7 +1568,21 @@ function scoreKra(K, k, d, months) {
   const cats = SOURCES[src] ? SOURCES[src].cats : null, b = taskBucket(d, months, cats);
   let rating = scoreTasks(b); const ev = taskEvidence(b, cats ? cats.join(" / ") : "All");
   let rank = null;
-  if (src === "ranking") { rank = rankMetrics(d, months);
+  if (src === "ranking") {
+    const rs = months.map(m => d.rankT && d.rankT[m] ? { m, sc: rankScore(d.rankT[m], d.ranks[m], m) } : null).filter(x => x && x.sc);
+    if (rs.length) {
+      const L = ["Listing ranks (monthly BSR target vs daily BSR entered):"];
+      for (const { m, sc } of rs) { L.push(`${moShort(m)}: ${sc.met} of ${sc.rows.length} listings on target · BSR entered on ${sc.entered} of ${sc.days} working days`);
+        sc.rows.forEach(r => L.push(`   ${r.name || r.id} (${r.id}): target ${bsrTxt(r.target)} · average ${bsrTxt(r.avg)} · best ${bsrTxt(r.best)}${r.met == null ? "" : r.met ? " ✓" : " ✗"}`)); }
+      const vals = rs.map(x => x.sc.rating).filter(v => v != null), rr = vals.length ? vals.reduce((a, c) => a + c, 0) / vals.length : null;
+      const final = rr == null ? rating : rating == null ? clampR(rr) : clampR(0.8 * rr + 0.2 * rating);
+      const miss = rs.flatMap(x => x.sc.rows.filter(r => r.met === false).map(r => r.name || r.id)).filter((v, i, a) => a.indexOf(v) === i);
+      const cov = rs.reduce((a, x) => a + x.sc.entered, 0) / Math.max(1, rs.reduce((a, x) => a + x.sc.days, 0));
+      let cm = final == null ? "" : !miss.length ? "Ranking targets met on all tracked listings. Keep defending the top positions." : `Ranks missed target on ${andJoin(miss.slice(0, 2))}${miss.length > 2 ? " and others" : ""}. Prioritise recovery plans for these listings.`;
+      if (final != null && cov < 0.9) cm += " Enter BSR every working day.";
+      return { rating: final, evidence: [...L, ...ev], comment: cm, basis: "Daily BSR vs monthly rank targets (80%) + ranking tasks (20%)" };
+    }
+    rank = rankMetrics(d, months);
     if (rank.length) { ev.push("Ranking metrics entered:"); rank.forEach(r => ev.push(`   ${moShort(r.m)} · ${r.name}: target ${r.t || "–"}, achieved ${r.a || "–"}${r.met == null ? "" : r.met ? " ✓" : " ✗"}`));
       const scored = rank.filter(r => r.met != null); if (scored.length) { const rs = scored.filter(r => r.met).length / scored.length * 10; rating = rating == null ? clampR(rs) : clampR((rating + rs) / 2); } } }
   return { rating, evidence: ev, comment: commentFor(src, rating, { b, rank }), basis: SOURCES[src] ? SOURCES[src].label : src };
@@ -1822,3 +1851,132 @@ $("#aXlsxAll").addEventListener("click", () => exportAppraisalsXlsx(true).catch(
 $("#aPdf").addEventListener("click", () => printAppraisals(false).catch(e => toast(e.message)));
 $("#aPdfAll").addEventListener("click", () => printAppraisals(true).catch(e => toast(e.message)));
 window.addEventListener("afterprint", () => document.body.classList.remove("printing"));
+
+
+/* =====================================================================================
+   LISTING RANKS — managers upload each person's listings with a monthly BSR target;
+   the person enters BSR daily (auto daily task); the month is scored for the Listing Rankings KRA.
+   rankTargets/{month}__{member}: { listings:[{id,name,ch,line,target}] }   ranks/{month}__{member}: { days:{date:{id:bsr}} }
+   ===================================================================================== */
+S.rankT = new Map(); S.rankTSubs = new Map(); S.ranks = new Map(); S.rankDSubs = new Map(); S.bsrOpen = null;
+const rkId = (m, k) => m + "__" + k;
+const cleanId = v => String(v ?? "").trim().replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+function syncRankSubs() {
+  const ms = [...new Set([todayISO().slice(0, 7), S.mMonth])];
+  subscribeSet(S.rankT, S.rankTSubs, "rankTargets", "month", ms);
+  subscribeSet(S.ranks, S.rankDSubs, "ranks", "month", ms);
+}
+const listingsOf = (k, m) => ((S.rankT.get(rkId(m, k)) || {}).listings || []);
+/* Workdays in the month that count: from when the targets were set (or the 1st) up to today (or month end). */
+function rankDays(m, startISO) {
+  const wd = workdays(), first = [m + "-01", (startISO || "").slice(0, 10)].sort().pop(), last = [m + "-" + pad(monthLen(m)), todayISO()].sort()[0], out = [];
+  for (let d = first; d <= last; d = addDays(d, 1)) if (wd.includes(parse(d).getDay())) out.push(d);
+  return out;
+}
+/* Score one month: per listing, average BSR vs target (lower is better), minus a penalty for days not entered. */
+function rankScore(tDoc, rDoc, m) {
+  const L = (tDoc && tDoc.listings) || []; if (!L.length) return null;
+  const days = rankDays(m, tDoc.createdAt), entries = (rDoc && rDoc.days) || {};
+  const entered = days.filter(d => entries[d] && Object.values(entries[d]).some(v => +v > 0)).length;
+  const rows = L.map(l => {
+    const vals = days.map(d => entries[d] && +entries[d][l.id]).filter(v => v > 0);
+    const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null, best = vals.length ? Math.min(...vals) : null, latest = vals.length ? vals[vals.length - 1] : null;
+    const t = +l.target || 0, sc = avg == null || !t ? null : avg <= t ? 10 : Math.max(3, 10 * t / avg);
+    return { ...l, avg, best, latest, n: vals.length, met: avg == null || !t ? null : avg <= t, score: sc };
+  });
+  const scored = rows.filter(r => r.score != null), base = scored.length ? scored.reduce((a, r) => a + r.score, 0) / scored.length : null;
+  const coverage = days.length ? entered / days.length : 0, penalty = (1 - coverage) * 3;
+  return { rows, days: days.length, entered, coverage, met: rows.filter(r => r.met).length, rated: scored.length, rating: base == null ? null : clampR(base - penalty) };
+}
+const bsrTxt = v => v == null ? "–" : "#" + Math.round(v).toLocaleString("en-GB");
+
+/* ---------- daily BSR task (created automatically for anyone with listings this month) ---------- */
+const bsrChecked = new Set(); let bsrBusy = false;
+async function maybeGenerateBsr() {
+  if (!S.me || S.preview || bsrBusy || !S.loaded.people || !S.loaded.settings) return;
+  const today = todayISO(), m = today.slice(0, 7); if (!workdays().includes(parse(today).getDay())) return;
+  const mine = S.isAdmin ? [...S.people.keys()] : [S.me, ...descendantsOf(S.me)], todo = mine.filter(k => P(k).active !== false && listingsOf(k, m).length && !bsrChecked.has(k + today));
+  if (!todo.length) return; bsrBusy = true;
+  for (const k of todo) {
+    const id = "bsr_" + k + "_" + today; bsrChecked.add(k + today);
+    try { const ref = doc(db, "tasks", id); if (!(await getDoc(ref)).exists()) await setDoc(ref, { date: today, due: today, month: m, q: qOf(today), member: k, ...shared(k), kind: "bsr", title: "Enter today's BSR for your assigned listings", category: "Listing ranking", freq: "daily", status: "pending", reason: "", delayDays: null, createdBy: "recurring", createdAt: now(), updatedAt: now(), proof: false }); }
+    catch (e) { console.warn("bsr task", id, e.code || e); }
+  }
+  bsrBusy = false;
+}
+function bsrPanel(t) {
+  const L = listingsOf(t.member, t.date.slice(0, 7)), r = S.ranks.get(rkId(t.date.slice(0, 7), t.member)), day = (r && r.days && r.days[t.date]) || {};
+  const prevDay = r && r.days ? Object.keys(r.days).filter(d => d < t.date).sort().pop() : null, prev = prevDay ? r.days[prevDay] : {};
+  if (!L.length) return `<div class="status proofBox"><span class="due">No listings are assigned to you for this month yet. Ask your manager to upload your rank targets.</span><div class="row"><button class="btn link sm" data-act="bsrCancel" data-id="${t.id}">Close</button></div></div>`;
+  return `<div class="status proofBox bsrBox"><span class="due">Today's BSR for each listing (lower is better)</span>
+    <div class="bsrList">${L.map(l => `<label><span><b>${esc(l.name || l.id)}</b><small>${esc(l.id)} · ${esc(chLabel(l.ch || "amazon"))} · target ${bsrTxt(l.target)}${prev && prev[l.id] ? " · last " + bsrTxt(prev[l.id]) : ""}</small></span><input type="number" min="1" step="1" inputmode="numeric" data-bsr="${esc(l.id)}" value="${day[l.id] ?? ""}" placeholder="BSR"></label>`).join("")}</div>
+    <div class="row"><button class="btn primary sm" data-act="bsrSubmit" data-id="${t.id}">Save &amp; complete</button><button class="btn link sm" data-act="bsrCancel" data-id="${t.id}">Cancel</button></div></div>`;
+}
+async function submitBsr(id, t) {
+  const m = t.date.slice(0, 7), L = listingsOf(t.member, m), vals = {};
+  document.querySelectorAll("[data-bsr]").forEach(el => { const v = Math.round(+el.value); if (v > 0) vals[el.dataset.bsr] = v; });
+  const n = Object.keys(vals).length; if (!n) { toast("Enter at least one BSR."); return; }
+  if (n < L.length && !confirmMissing(L.length - n)) return;
+  try {
+    await guard(setDoc(doc(db, "ranks", rkId(m, t.member)), { member: t.member, ...shared(t.member), month: m, days: { [t.date]: vals }, updatedAt: now() }, { merge: true }));
+    S.bsrOpen = null; await completeTask(id, t, { proofNote: `BSR entered for ${n} of ${L.length} listings` });
+  } catch (e) {}
+}
+let missWarned = null;
+function confirmMissing(n) { if (missWarned === n) return true; missWarned = n; toast(`${n} listing${n > 1 ? "s have" : " has"} no BSR. Press “Save & complete” again to save anyway.`); return false; }
+
+/* ---------- Monthly metrics: listing ranks card ---------- */
+function renderRanks() {
+  const k = S.mMember, m = S.mMonth, tDoc = S.rankT.get(rkId(m, k)), rDoc = S.ranks.get(rkId(m, k)), mg = !S.preview && (S.isAdmin || descendantsOf(S.me).size > 0);
+  $("#rkTools").hidden = !mg;
+  $("#rkTitle").textContent = `Listing ranks · ${shortName(k)} · ${monthName(m)}`;
+  const sc = rankScore(tDoc, rDoc, m);
+  if (!sc) { $("#rkSummary").innerHTML = ""; $("#rkBody").innerHTML = `<tr><td colspan="8" class="hint">No listings with rank targets for ${esc(monthName(m))}.${mg ? " Download the template, add each person's listings and monthly BSR targets, and upload it." : " Your manager uploads them."}</td></tr>`; return; }
+  $("#rkSummary").innerHTML = `<div class="kpi ${sc.rating == null ? "" : sc.rating >= 9 ? "good" : sc.rating >= 7.5 ? "warn" : "bad"}"><b>${sc.rating == null ? "–" : sc.rating.toFixed(1)}</b><span>Rank score / 10</span></div>
+    <div class="kpi"><b>${sc.met} / ${sc.rows.length}</b><span>Listings on target</span></div>
+    <div class="kpi ${sc.coverage >= 0.95 ? "good" : sc.coverage >= 0.8 ? "warn" : "bad"}"><b>${sc.entered} / ${sc.days}</b><span>Days BSR entered</span></div>`;
+  $("#rkBody").innerHTML = sc.rows.map(r => `<tr><td><div class="ttl">${esc(r.name || r.id)}</div><span class="cat">${esc(r.id)}</span>${r.line ? ` <span class="cat">${esc(r.line)}</span>` : ""}</td><td>${esc(chLabel(r.ch || "amazon"))}</td>
+    <td class="num">${bsrTxt(r.target)}</td><td class="num"><b>${bsrTxt(r.avg)}</b></td><td class="num">${bsrTxt(r.best)}</td><td class="num">${bsrTxt(r.latest)}</td><td class="num">${r.n}</td>
+    <td>${r.met == null ? `<span class="chip nt">No data</span>` : r.met ? `<span class="chip ok">On target</span>` : `<span class="chip behind">Missed</span>`}</td></tr>`).join("");
+}
+/* Template: Employee | ASIN / SKU | Listing name | Channel | Product line | Monthly target BSR; month in B2. Pre-filled with this month's (or last month's) listings. */
+$("#rkTpl").addEventListener("click", async () => {
+  try {
+    const XLSX = await loadXLSX(), m = S.mMonth, keys = (S.isAdmin ? sortedKeys([...S.people.keys()]) : sortedKeys([...descendantsOf(S.me)])).filter(k => P(k).active !== false && P(k).type !== "head");
+    const aoa = [["Listing rank targets"], ["Month", m], ["One row per listing. Target = the BSR the listing should average or beat this month (lower is better). Employee names must match the tracker."], [],
+      ["Employee", "ASIN / SKU", "Listing name", "Channel", "Product line", "Monthly target BSR"]];
+    let prev = null; try { const pm = prevMonth(m); const snap = await getDocs(query(collection(db, "rankTargets"), where("month", "==", pm))); prev = new Map(snap.docs.map(d => [d.data().member, d.data().listings || []])); } catch (e) {}
+    for (const k of keys) { const L = listingsOf(k, m).length ? listingsOf(k, m) : (prev && prev.get(k)) || [];
+      if (L.length) L.forEach(l => aoa.push([P(k).name, l.id, l.name || "", chLabel(l.ch || "amazon"), l.line || "", l.target || ""])); else aoa.push([P(k).name, "", "", "Amazon", "", ""]); }
+    const ws = XLSX.utils.aoa_to_sheet(aoa); ws["!cols"] = [{ wch: 22 }, { wch: 16 }, { wch: 44 }, { wch: 10 }, { wch: 24 }, { wch: 18 }];
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Rank targets"); XLSX.writeFile(wb, `Rank-targets-${m}.xlsx`);
+  } catch (e) { toast(e.message); }
+});
+$("#rkFile").addEventListener("change", async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; try { await uploadRankTargets(f); } catch (err) { if (err.message !== "preview") toast(err.message); } });
+async function uploadRankTargets(file) {
+  const XLSX = await loadXLSX(), wb = XLSX.read(await file.arrayBuffer(), { type: "array" }), rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null });
+  const low = r => (r || []).map(x => String(x ?? "").trim().toLowerCase()), hi = rows.findIndex(r => { const l = low(r); return l.includes("employee") && l.some(x => x.startsWith("asin")); });
+  if (hi < 0) throw new Error("This isn't the rank targets template. Use “Download template” first.");
+  const h = low(rows[hi]), col = p => h.findIndex(x => x.startsWith(p)), ci = { emp: col("employee"), id: col("asin"), name: col("listing"), ch: col("channel"), line: col("product line"), t: h.findIndex(x => x.includes("target")) };
+  let m = S.mMonth; for (const r of rows.slice(0, hi)) { const l = low(r), i = l.indexOf("month"); if (i >= 0) { const v = monthFrom(r.slice(i + 1).find(x => x != null && String(x).trim() !== "")); if (v) { m = v; break; } } }
+  const byName = new Map([...S.people.entries()].map(([k, p]) => [p.name.trim().toLowerCase(), k])), out = new Map(), skipped = new Set();
+  for (const r of rows.slice(hi + 1)) {
+    const emp = String(r[ci.emp] ?? "").trim(), id = cleanId(r[ci.id]); if (!emp || !id) continue;
+    const k = byName.get(emp.toLowerCase()); if (!k || !(S.isAdmin || descendantsOf(S.me).has(k))) { skipped.add(emp); continue; }
+    const t = Math.round(num(r[ci.t])); if (!out.has(k)) out.set(k, []);
+    out.get(k).push({ id, name: String(r[ci.name] ?? "").trim().slice(0, 120), ch: chFrom(r[ci.ch]) || "amazon", line: ci.line >= 0 ? String(r[ci.line] ?? "").trim().slice(0, 60) : "", target: t > 0 ? t : null });
+  }
+  if (!out.size) throw new Error("No listings found for people you manage." + (skipped.size ? " Not matched or not your team: " + [...skipped].join(", ") : ""));
+  for (const [k, L] of out) { const old = S.rankT.get(rkId(m, k)); await guard(setDoc(doc(db, "rankTargets", rkId(m, k)), { member: k, ...shared(k), month: m, listings: L, createdAt: (old && old.createdAt) || now(), updatedAt: now(), by: S.me })); }
+  bsrChecked.clear(); if (S.aCache) S.aCache.clear();
+  if (S.mMonth !== m) { S.mMonth = m; syncSubs(); }
+  toast(`Saved ${[...out.values()].reduce((a, L) => a + L.length, 0)} listings for ${out.size} people (${monthName(m)}).` + (skipped.size ? ` Skipped: ${[...skipped].slice(0, 4).join(", ")}.` : ""));
+}
+$("#rkCopy").addEventListener("click", async () => {
+  const m = S.mMonth, pm = prevMonth(m);
+  try { const snap = await getDocs(query(collection(db, "rankTargets"), where("month", "==", pm))); let n = 0;
+    for (const d of snap.docs) { const x = d.data(), k = x.member; if (!(S.isAdmin || descendantsOf(S.me).has(k)) || S.rankT.get(rkId(m, k))) continue;
+      await guard(setDoc(doc(db, "rankTargets", rkId(m, k)), { member: k, ...shared(k), month: m, listings: x.listings || [], createdAt: now(), updatedAt: now(), by: S.me })); n++; }
+    toast(n ? `Copied last month's listings and targets for ${n} people. Adjust any targets that change.` : "Nothing to copy: no listings last month, or this month is already set."); bsrChecked.clear();
+  } catch (e) { toast(e.message); }
+});
