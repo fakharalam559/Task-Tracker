@@ -1,6 +1,6 @@
 import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig } from "./config.js";
 
 /* ---------------- constants ---------------- */
@@ -24,7 +24,11 @@ const DAYS_LONG = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","
 
 /* ---------------- firebase ---------------- */
 let app, auth, db;
-try { app = initializeApp(firebaseConfig); auth = getAuth(app); db = getFirestore(app); }
+try {
+  app = initializeApp(firebaseConfig); auth = getAuth(app);
+  // Keep a copy of the data in the browser, so reopening the site re-reads only what changed (saves the free daily read quota).
+  try { db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }); } catch (e) { db = getFirestore(app); }
+}
 catch (e) { document.body.innerHTML = `<p style="padding:24px;font-family:sans-serif">The site isn't configured yet. Paste your Firebase settings into config.js (see the setup guide).</p>`; throw e; }
 
 /* ---------------- helpers ---------------- */
@@ -69,7 +73,7 @@ const S = {
   email: null, me: null, people: new Map(), isAdmin: false,
   tab: "tasks", date: todayISO(), range: LS.range || "day", member: "all", status: "all",
   tasks: new Map(), reviews: new Map(), metrics: new Map(), recurring: new Map(), gen: new Map(), settings: {},
-  taskSubs: new Map(), rSubs: new Map(), mSubs: new Map(), openSubs: new Map(), openTasks: new Map(), staticUnsubs: [],
+  summaries: new Map(), sumSubs: new Map(), taskSubs: new Map(), rSubs: new Map(), mSubs: new Map(), openSubs: new Map(), openTasks: new Map(), staticUnsubs: [],
   realMe: null, preview: false, sMonth: todayISO().slice(0, 7), sChannels: new Set(LS.sChannels || []), sales: new Map(), targets: {}, prevTargets: {}, owners: {}, proofOpen: null, collapsed: new Set(LS.collapsed || []),
   loaded: { people: false, recurring: false, gen: false, settings: false },
   mMember: null, mMonth: todayISO().slice(0, 7), qSel: qOf(todayISO()), qMember: null, rFilter: "all", confirmDel: null
@@ -174,6 +178,7 @@ function stopAll() {
   S.taskSubs.forEach(s => s.unsub()); S.taskSubs.clear();
   S.rSubs.forEach(s => s.unsub()); S.rSubs.clear(); S.mSubs.forEach(s => s.unsub()); S.mSubs.clear();
   S.openSubs.forEach(s => s.unsub()); S.openSubs.clear(); S.openTasks.clear(); S.preview = false; S.realMe = null; document.body.classList.remove("previewing");
+  S.sumSubs.forEach(s => s.unsub()); S.sumSubs.clear(); S.summaries.clear(); summaryRun = false;
   S.tasks.clear(); S.reviews.clear(); S.metrics.clear(); S.gen.clear(); S.recurring.clear(); S.people.clear();
   Object.keys(S.loaded).forEach(k => S.loaded[k] = false);
 }
@@ -186,7 +191,7 @@ function startApp() {
     S.isAdmin = !!P(S.me).admin;
     S.loaded.people = true; $("#teamTab").hidden = !S.isAdmin; if (S.tab === "team" && !S.isAdmin) S.tab = "tasks";
     if (!S.mMember || !visibleKeys().includes(S.mMember)) S.mMember = S.me;
-    fillSelects(); syncSubs(); subscribeGen(); maybeGenerate(); maybeSyncLines(); render();
+    fillSelects(); syncSubs(); subscribeGen(); maybeGenerate(); maybeSyncLines(); maybeBuildSummaries(); render();
   }, err => banner("Couldn't load the team: " + err.message)));
   S.staticUnsubs.push(onSnapshot(collection(db, "recurring"), snap => {
     S.recurring.clear(); snap.docs.forEach(d => S.recurring.set(d.id, d.data())); S.loaded.recurring = true; maybeGenerate(); render();
@@ -194,25 +199,28 @@ function startApp() {
   S.staticUnsubs.push(onSnapshot(doc(db, "catalog", "owners"), snap => { S.owners = snap.exists() ? (snap.data().map || {}) : {}; render(); }, () => {}));
   syncSales(); S.staticUnsubs.push(() => { salesUnsubs.forEach(u => u()); salesUnsubs = []; });
   S.staticUnsubs.push(onSnapshot(doc(db, "settings", "main"), snap => {
-    S.settings = snap.exists() ? snap.data() : {}; S.loaded.settings = true; maybeGenerate(); maybeSyncLines(); render();
+    S.settings = snap.exists() ? snap.data() : {}; S.loaded.settings = true; maybeGenerate(); maybeSyncLines(); maybeBuildSummaries(); syncSubs(); render();
   }, () => { S.loaded.settings = true; }));
   const t = setInterval(() => { if (document.visibilityState === "visible") maybeGenerate(); }, 15 * 60 * 1000);
   S.staticUnsubs.push(() => clearInterval(t));
 }
 
 /* Queries are scoped so each person only asks for what the rules let them read. */
+/* filters: [[field, value], ...] (all equality). */
 function scopedQueries(coll, field, value) {
-  const c = collection(db, coll);
-  if (S.isAdmin) return [query(c, where(field, "==", value))];
-  return [query(c, where("member", "==", S.me), where(field, "==", value)), query(c, where("chain", "array-contains", S.me), where(field, "==", value))];
+  const c = collection(db, coll), fs = Array.isArray(field) ? field : [[field, value]], w = fs.map(([f, v]) => where(f, "==", v));
+  if (S.isAdmin) return [query(c, ...w)];
+  return [query(c, where("member", "==", S.me), ...w), query(c, where("chain", "array-contains", S.me), ...w)];
 }
+/* specs: [{ key, f: [[field, value], ...] }] — one live query (pair) per spec; unchanged specs are kept, so moving between days doesn't re-read. */
 function subscribeSet(store, subs, coll, field, values) {
-  const want = new Set(values.map(v => coll + "|" + v));
+  const specs = Array.isArray(field) ? field : values.map(v => ({ key: field + "=" + v, f: [[field, v]] }));
+  const want = new Set(specs.map(sp => coll + "|" + sp.key));
   for (const [k, s] of subs) if (!want.has(k)) { s.unsub(); subs.delete(k); }
-  for (const v of values) {
-    const k = coll + "|" + v; if (subs.has(k)) continue;
+  for (const sp of specs) {
+    const k = coll + "|" + sp.key; if (subs.has(k)) continue;
     const parts = []; const entry = { parts, unsub: () => parts.forEach(p => p.u()) };
-    scopedQueries(coll, field, v).forEach(q => {
+    scopedQueries(coll, sp.f).forEach(q => {
       const part = { docs: new Map(), u: null }; parts.push(part);
       part.u = onSnapshot(q, snap => { part.docs.clear(); snap.docs.forEach(d => part.docs.set(d.id, d.data())); rebuild(store, subs); render(); },
         err => banner("Couldn't load data: " + err.message));
@@ -225,18 +233,31 @@ function rebuild(store, subs) {
   store.clear();
   for (const s of subs.values()) for (const p of s.parts) for (const [id, d] of p.docs) store.set(id, d);
 }
-function neededMonths() {
-  if (S.tab === "quarter") return qMonths(S.qSel);
-  const [a, b] = rangeBounds(); const out = []; let m = a.slice(0, 7);
-  while (m <= b.slice(0, 7)) { out.push(m); m = nextMonth(m); } return out;
+/* Load as little as possible: one day, a week of days, or a whole month only when the Month view asks for it.
+   The quarter and year pages read the monthly summaries instead of every task. */
+function taskSpecs() {
+  const today = todayISO(), out = [{ key: "date=" + today, f: [["date", today]] }];
+  const add = (f, v) => { if (!out.some(x => x.key === f + "=" + v)) out.push({ key: f + "=" + v, f: [[f, v]] }); };
+  if (S.tab === "quarter") { for (const m of periodMonths()) if (m <= today.slice(0, 7) && !hasSummaryMonth(m)) add("month", m); return out; }
+  if (S.tab !== "tasks") return out;
+  const [a, b] = rangeBounds();
+  if (S.range === "month") add("month", a.slice(0, 7));
+  else for (let d = a; d <= b; d = addDays(d, 1)) add("date", d);
+  return out;
 }
 function syncSubs() {
   if (!S.me || !S.loaded.people) return;
-  subscribeSet(S.tasks, S.taskSubs, "tasks", "month", neededMonths());
+  const ts = taskSpecs();
+  subscribeSet(S.tasks, S.taskSubs, "tasks", ts);
   subscribeSet(S.openTasks, S.openSubs, "tasks", "open", [true]);
-  const qs = [...new Set([qOf(S.date), S.qSel, qOf(S.mMonth + "-01")])];
-  subscribeSet(S.reviews, S.rSubs, "reviews", "q", qs);
+  // task ratings follow the same days/months as the tasks; month and quarter ratings by quarter
+  const qs = [...new Set([qOf(S.date), qOf(S.mMonth + "-01"), ...periodQuarters()])];
+  subscribeSet(S.reviews, S.rSubs, "reviews", [
+    ...ts.map(sp => ({ key: "task:" + sp.key, f: [["kind", "task"], ...sp.f] })),
+    ...qs.flatMap(q => [{ key: "month:" + q, f: [["kind", "month"], ["q", q]] }, { key: "quarter:" + q, f: [["kind", "quarter"], ["q", q]] }])
+  ]);
   subscribeSet(S.metrics, S.mSubs, "metrics", "q", qs);
+  subscribeSet(S.summaries, S.sumSubs, "summary", S.tab === "quarter" ? periodYears().map(y => ({ key: "year=" + y, f: [["year", y]] })) : []);
 }
 function subscribeGen() {
   if (S._genSub) return;
@@ -611,36 +632,161 @@ $("#mReview").addEventListener("change", async e => {
   try { await guard(setDoc(doc(db, "reviews", rid), { ...r, kind: "month", [f]: v, member: S.mMember, ...shared(S.mMember), month: S.mMonth, q: qOf(S.mMonth + "-01"), by: S.me, updatedAt: now() })); } catch (err) {}
 });
 
-/* ---------------- quarter view ---------------- */
-function memberQuarter(k) {
-  const ms = new Set(qMonths(S.qSel));
-  const tasks = [...S.tasks.entries()].map(([id, t]) => ({ id, ...t })).filter(t => t.member === k && ms.has(t.date.slice(0, 7)) && t.date <= todayISO());
-  const on = tasks.filter(t => t.status === "ontime").length, del = tasks.filter(t => t.status === "delayed").length, over = tasks.filter(isOverdue).length;
-  const rs = tasks.map(t => rev(t.id).rating).filter(r => typeof r === "number");
-  const mr = [...ms].map(mo => (S.reviews.get("m_" + k + "_" + mo) || {}).rating).filter(r => typeof r === "number");
-  return { tasks, on, del, over, avg: rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null, mavg: mr.length ? mr.reduce((a, b) => a + b, 0) / mr.length : null };
+/* ---------------- monthly summaries (one small record per person per month) ---------------- */
+const localDay = ts => iso(new Date(ts));
+const isYear = p => /^\d{4}$/.test(p);
+const periodMonths = () => isYear(S.qSel) ? Array.from({ length: 12 }, (_, i) => S.qSel + "-" + pad(i + 1)) : qMonths(S.qSel);
+const periodQuarters = () => S.tab !== "quarter" ? [] : isYear(S.qSel) ? [1, 2, 3, 4].map(n => S.qSel + "-Q" + n) : [S.qSel];
+const periodYears = () => [S.qSel.slice(0, 4)];
+const DATA_START = "2026-11";
+/* A month's summary is used when it exists, except the current month, whose summary must be from today. */
+function hasSummaryMonth(m) {
+  const b = (S.settings.summarized || {})[m]; if (!b) return false;
+  return m < todayISO().slice(0, 7) || localDay(b) === todayISO();
 }
+function summarizeMonth(m, tasks, taskRevs, monthRevs) {
+  const today = todayISO(), by = new Map(), get = k => { if (!by.has(k)) by.set(k, { tasks: 0, ontime: 0, delayed: 0, overdue: 0, pending: 0, assigned: 0, rated: 0, ratingSum: 0, lateMins: 0, proofMissing: 0, issues: 0, missed: [] }); return by.get(k); };
+  for (const t of tasks) {
+    if (!t.member || !t.date || t.date > today) continue; const x = get(t.member);
+    x.tasks++; if (t.kind === "assigned") x.assigned++;
+    if (t.status === "ontime") x.ontime++; else if (t.status === "delayed") { x.delayed++; x.lateMins += +t.lateMins || 0; } else if (isOverdue(t)) x.overdue++; else x.pending++;
+    const r = taskRevs.get(t.id); if (r && typeof r.rating === "number") { x.rated++; x.ratingSum += r.rating; }
+    if (isDone(t) && t.proof && !t.proofNote) x.proofMissing++;
+    if (t.verified === "issue") x.issues++;
+    if ((t.status === "delayed" || isOverdue(t)) && x.missed.length < 80) x.missed.push({ t: String(t.title || "").slice(0, 100), d: t.date, s: t.status === "delayed" ? "delayed" : "overdue", r: String(t.reason || "").slice(0, 140) });
+  }
+  for (const r of monthRevs) if (r.member) { const x = get(r.member); if (typeof r.rating === "number") x.monthRating = r.rating; if (r.comment) x.monthComment = String(r.comment).slice(0, 400); }
+  return by;
+}
+let summaryRun = false;
+async function maybeBuildSummaries(force) {
+  if (!S.isAdmin || S.preview || !S.loaded.people || !S.loaded.settings || (summaryRun && !force)) return; summaryRun = true;
+  const cur = todayISO().slice(0, 7), done = S.settings.summarized || {}, todo = [];
+  for (let m = DATA_START; m <= cur; m = nextMonth(m)) {
+    const b = done[m], settle = addDays(nextMonth(m) + "-01", 10); // closed months keep refreshing for 10 days, for late ratings
+    if (force === m || !b || (localDay(b) < todayISO() && (m === cur || localDay(b) <= settle))) todo.push(m);
+  }
+  for (const m of todo) { try { await buildSummary(m); } catch (e) { console.warn("summary", m, e); banner("Couldn't build the " + monthName(m) + " summary: " + e.message); break; } }
+}
+async function buildSummary(m) {
+  const [ts, tr, mr] = await Promise.all([
+    getDocs(query(collection(db, "tasks"), where("month", "==", m))),
+    getDocs(query(collection(db, "reviews"), where("kind", "==", "task"), where("month", "==", m))),
+    getDocs(query(collection(db, "reviews"), where("kind", "==", "month"), where("month", "==", m)))]);
+  const by = summarizeMonth(m, ts.docs.map(d => ({ id: d.id, ...d.data() })), new Map(tr.docs.map(d => [d.id, d.data()])), mr.docs.map(d => d.data()));
+  let batch = writeBatch(db), n = 0;
+  for (const [k, x] of by) {
+    if (!S.people.has(k)) continue;
+    batch.set(doc(db, "summary", m + "__" + k), { member: k, ...shared(k), month: m, year: m.slice(0, 4), q: qOf(m + "-01"), ...x, builtAt: now() });
+    if (++n % 400 === 0) { await batch.commit(); batch = writeBatch(db); }
+  }
+  if (n % 400) await batch.commit();
+  await setDoc(doc(db, "settings", "main"), { summarized: { [m]: now() } }, { merge: true });
+}
+/* Stats for one person over the selected quarter or year: summaries for finished months, live tasks otherwise. */
+function periodStats(k) {
+  const out = { n: 0, on: 0, del: 0, over: 0, rated: 0, rsum: 0, missed: [], months: [] }, today = todayISO();
+  for (const m of periodMonths()) {
+    if (m > today.slice(0, 7) || m < DATA_START) { out.months.push({ m, empty: true }); continue; }
+    let x;
+    if (hasSummaryMonth(m)) { x = S.summaries.get(m + "__" + k) || { tasks: 0, ontime: 0, delayed: 0, overdue: 0, rated: 0, ratingSum: 0, missed: [] }; }
+    else {
+      const ts = [...S.tasks.entries()].map(([id, t]) => ({ id, ...t })).filter(t => t.member === k && t.date.slice(0, 7) === m);
+      const mr = S.reviews.get("m_" + k + "_" + m) || {};
+      x = summarizeMonth(m, ts, new Map(ts.map(t => [t.id, rev(t.id)])), [{ member: k, ...mr }]).get(k) || { tasks: 0, ontime: 0, delayed: 0, overdue: 0, rated: 0, ratingSum: 0, missed: [] };
+    }
+    const mrv = S.reviews.get("m_" + k + "_" + m); const monthRating = mrv && typeof mrv.rating === "number" ? mrv.rating : x.monthRating;
+    out.n += x.tasks; out.on += x.ontime; out.del += x.delayed; out.over += x.overdue; out.rated += x.rated; out.rsum += x.ratingSum; out.missed.push(...(x.missed || []));
+    out.months.push({ m, tasks: x.tasks, on: x.ontime, del: x.delayed, over: x.overdue, avg: x.rated ? x.ratingSum / x.rated : null, mr: monthRating ?? null, live: !hasSummaryMonth(m) });
+  }
+  const mrs = out.months.map(x => x.mr).filter(v => typeof v === "number");
+  out.avg = out.rated ? out.rsum / out.rated : null; out.mavg = mrs.length ? mrs.reduce((a, b) => a + b, 0) / mrs.length : null;
+  out.missed.sort((a, b) => a.d.localeCompare(b.d));
+  return out;
+}
+const pctTxt = (a, b) => b ? Math.round(a / b * 100) + "%" : "–";
 function renderQuarter() {
   const cur = qOf(todayISO()), opts = []; let [y, n] = [+cur.slice(0, 4), +cur.slice(-1)];
   for (let i = 0; i < 6; i++) { opts.push(y + "-Q" + n); n--; if (!n) { n = 4; y--; } }
-  $("#qSel").innerHTML = opts.map(q => `<option value="${q}" ${q === S.qSel ? "selected" : ""}>${q.replace("-", " ")}</option>`).join("");
+  const years = [...new Set([todayISO().slice(0, 4), DATA_START.slice(0, 4)])].sort().reverse();
+  $("#qSel").innerHTML = `<optgroup label="Quarter">${opts.map(q => `<option value="${q}" ${q === S.qSel ? "selected" : ""}>${q.replace("-", " ")}</option>`).join("")}</optgroup>`
+    + `<optgroup label="Full year">${years.map(yr => `<option value="${yr}" ${yr === S.qSel ? "selected" : ""}>${yr} (full year)</option>`).join("")}</optgroup>`;
+  const yearMode = isYear(S.qSel), label = yearMode ? S.qSel : S.qSel.replace("-", " ");
+  $("#qExport").hidden = !(S.isAdmin && !S.preview);
   const keys = taskKeys().filter(k => P(k).type !== "head");
-  $("#qCards").innerHTML = keys.map(k => { const s = memberQuarter(k), done = s.on + s.del, p = P(k);
+  $("#qCards").innerHTML = keys.map(k => { const s = periodStats(k), done = s.on + s.del, p = P(k);
     return `<button class="qcard" data-q="${k}" aria-pressed="${S.qMember === k}">${personCell(p.name, p.role || LEVELS[p.type]?.label || "")}
       <div class="bar">${done ? `<i class="g" style="width:${s.on / done * 100}%"></i><i class="r" style="width:${s.del / done * 100}%"></i>` : ""}</div>
-      <div class="qstats"><div><b>${s.tasks.length}</b><span>Tasks</span></div><div><b>${done ? Math.round(s.on / done * 100) + "%" : "–"}</b><span>On time</span></div><div><b>${s.del}</b><span>Delayed</span></div>
-      <div><b>${s.over}</b><span>Overdue</span></div><div><b>${s.avg != null ? s.avg.toFixed(1) : "–"}</b><span>Task avg</span></div><div><b>${s.mavg != null ? s.mavg.toFixed(1) : "–"}</b><span>Metric avg</span></div></div></button>`; }).join("");
+      <div class="qstats"><div><b>${s.n}</b><span>Tasks</span></div><div><b>${pctTxt(s.on, done)}</b><span>On time</span></div><div><b>${s.del}</b><span>Delayed</span></div>
+      <div><b>${s.over}</b><span>Missed</span></div><div><b>${s.avg != null ? s.avg.toFixed(1) : "–"}</b><span>Task avg</span></div><div><b>${s.mavg != null ? s.mavg.toFixed(1) : "–"}</b><span>Month avg</span></div></div></button>`; }).join("");
   const d = $("#qDetail"); if (!S.qMember || !keys.includes(S.qMember)) { d.innerHTML = ""; return; }
-  const k = S.qMember, p = P(k), s = memberQuarter(k), rid = "q_" + k + "_" + S.qSel, r = S.reviews.get(rid) || {}, rv = canManage(k) && k !== S.me;
-  const delayed = s.tasks.filter(t => t.status === "delayed" || isOverdue(t)).sort((a, b) => a.date.localeCompare(b.date));
-  const months = qMonths(S.qSel).map(mo => { const m = S.metrics.get(mId(k, mo)), mr = S.reviews.get("m_" + k + "_" + mo) || {}; const items = (m && m.items || []).filter(i => i.target || i.actual);
+  const k = S.qMember, p = P(k), s = periodStats(k), rv = canManage(k) && k !== S.me;
+  const rows = s.months.filter(x => !x.empty);
+  const trend = `<h3>Month by month</h3><div class="scrollx"><table class="trend" style="min-width:620px"><thead><tr><th>Month</th><th class="num">Tasks</th><th>On time</th><th class="num">Delayed</th><th class="num">Missed</th><th class="num">Task avg</th><th class="num">Month rating</th></tr></thead><tbody>${rows.length ? rows.map(x => { const dn = x.on + x.del, pc = dn ? Math.round(x.on / dn * 100) : null;
+      return `<tr><td>${monthName(x.m)}${x.live ? ` <span class="hint">· live</span>` : ""}</td><td class="num">${x.tasks}</td><td><div class="ach"><div class="track"><div class="fill ${pc == null ? "" : pc >= 90 ? "good" : pc >= 75 ? "warn" : "bad"}" style="width:${pc ?? 0}%"></div></div><b>${pc == null ? "–" : pc + "%"}</b></div></td><td class="num">${x.del}</td><td class="num">${x.over}</td><td class="num">${x.avg != null ? x.avg.toFixed(1) : "–"}</td><td class="num">${x.mr != null ? x.mr : "–"}</td></tr>`; }).join("") : `<tr><td colspan="7" class="hint">No data for this period yet.</td></tr>`}</tbody></table></div>`;
+  const missed = `<h3>Delayed or missed tasks (${s.missed.length})</h3>${s.missed.length ? `<ul class="list">${s.missed.slice(0, 200).map(t => `<li>${esc(t.t)}<small>${fmtDate(t.d)} · ${t.s === "delayed" ? "Delayed" : "Missed"}${t.r ? " · " + esc(t.r) : " · no reason given"}</small></li>`).join("")}</ul>` : `<span class="hint">None in this period.</span>`}`;
+  const metricsHtml = yearMode ? "" : qMonths(S.qSel).map(mo => { const m = S.metrics.get(mId(k, mo)), mr = S.reviews.get("m_" + k + "_" + mo) || {}; const items = (m && m.items || []).filter(i => i.target || i.actual);
     return `<h3>${monthName(mo)}${typeof mr.rating === "number" ? ` <span class="hint">· rated ${mr.rating}/10</span>` : ""}</h3>${items.length ? `<div class="scrollx"><table style="min-width:520px"><thead><tr><th>Metric</th><th>Target</th><th>Actual</th><th>Note</th></tr></thead><tbody>${items.map(i => `<tr><td>${esc(i.name)}</td><td>${esc(i.target)}</td><td>${esc(i.actual)}</td><td>${esc(i.note)}</td></tr>`).join("")}</tbody></table></div>` : `<span class="hint">No metrics entered.</span>`}${mr.comment ? `<div class="ro">${esc(mr.comment)}</div>` : ""}`; }).join("");
-  d.innerHTML = `<div class="grid2"><div class="card"><h2>${esc(p.name)} · ${S.qSel.replace("-", " ")}</h2><h3>Delayed or missed tasks (${delayed.length})</h3>
-    ${delayed.length ? `<ul class="list">${delayed.slice(0, 200).map(t => `<li>${esc(t.title)}<small>${fmtDate(t.date)} · ${t.status === "delayed" ? "Delayed" : "Overdue"}${t.reason ? " · " + esc(t.reason) : " · no reason given"}</small></li>`).join("")}</ul>` : `<span class="hint">None this quarter.</span>`}${months}</div>
-    <div class="card live"><h2>Quarter appraisal note</h2>${rv
+  let side;
+  if (yearMode) {
+    const qr = [1, 2, 3, 4].map(n => ({ q: S.qSel + "-Q" + n, r: S.reviews.get("q_" + k + "_" + S.qSel + "-Q" + n) || {} }));
+    side = `<div class="card"><h2>Quarter ratings ${S.qSel}</h2>${qr.map(x => `<div class="qrow"><b>${x.q.slice(-2)}</b> <span class="rbig sm">${typeof x.r.rating === "number" ? x.r.rating : "–"}</span><span class="hint"> / 10</span>${x.r.comment ? `<div class="ro">${esc(x.r.comment)}</div>` : ""}</div>`).join("")}</div>`;
+  } else {
+    const rid = "q_" + k + "_" + S.qSel, r = S.reviews.get(rid) || {};
+    side = `<div class="card live"><h2>Quarter appraisal note</h2>${rv
       ? `<label class="field"><span>Overall rating</span><input type="number" min="1" max="10" step="0.1" data-qf="rating" value="${r.rating ?? ""}"></label><label class="field"><span>Appraisal comment</span><textarea data-qf="comment" rows="6" maxlength="1500">${esc(r.comment || "")}</textarea></label><button class="btn" id="qCopy">Copy comment</button>`
-      : `<div><span class="rbig">${typeof r.rating === "number" ? r.rating : "–"}</span> <span class="hint">/ 10</span></div><div class="ro ${r.comment ? "" : "empty"}">${r.comment ? esc(r.comment) : "Not written yet"}</div>`}</div></div>`;
+      : `<div><span class="rbig">${typeof r.rating === "number" ? r.rating : "–"}</span> <span class="hint">/ 10</span></div><div class="ro ${r.comment ? "" : "empty"}">${r.comment ? esc(r.comment) : "Not written yet"}</div>`}</div>`;
+  }
+  d.innerHTML = `<div class="grid2"><div class="card"><h2>${esc(p.name)} · ${esc(label)}</h2>${trend}${missed}${metricsHtml}</div>${side}</div>`;
 }
+/* ---------------- Excel export / backup (admin) ---------------- */
+async function exportRange(from, to) {
+  if (!S.isAdmin) return; if (from > to) [from, to] = [to, from];
+  const months = []; for (let m = from; m <= to; m = nextMonth(m)) months.push(m);
+  if (months.length > 24) { toast("Pick 24 months or fewer."); return; }
+  toast("Preparing the Excel file… this reads every record in the range once.");
+  const XLSX = await loadXLSX(), qs = [...new Set(months.map(m => qOf(m + "-01")))];
+  const all = async (coll, ...w) => (await getDocs(query(collection(db, coll), ...w))).docs.map(d => ({ id: d.id, ...d.data() }));
+  const tasks = [], trevs = new Map(), mrevs = [], qrevs = [], metrics = [], sales = [], targets = {};
+  for (const m of months) {
+    tasks.push(...await all("tasks", where("month", "==", m)));
+    (await all("reviews", where("kind", "==", "task"), where("month", "==", m))).forEach(r => trevs.set(r.id, r));
+    mrevs.push(...await all("reviews", where("kind", "==", "month"), where("month", "==", m)));
+    sales.push(...await all("sales", where("month", "==", m)));
+    targets[m] = mergeTargets((await getDocs(query(collection(db, "targets"), where("month", "==", m)))).docs, m);
+  }
+  for (const q of qs) { qrevs.push(...await all("reviews", where("kind", "==", "quarter"), where("q", "==", q))); metrics.push(...await all("metrics", where("q", "==", q))); }
+  const name = k => P(k).name, role = k => P(k).role || LEVELS[P(k).type]?.label || "";
+  const stat = t => t.status === "ontime" ? "On time" : t.status === "delayed" ? "Delayed" : isOverdue(t) ? "Missed" : "Pending";
+  const sumRows = [];
+  for (const m of months) {
+    const by = summarizeMonth(m, tasks.filter(t => t.month === m), trevs, mrevs.filter(r => r.month === m));
+    for (const [k, x] of by) { const dn = x.ontime + x.delayed;
+      sumRows.push({ Month: m, Person: name(k), Role: role(k), Manager: managersOf(k).map(name).join(" & "), Tasks: x.tasks, "On time": x.ontime, Delayed: x.delayed, Missed: x.overdue, Pending: x.pending,
+        "On-time %": dn ? Math.round(x.ontime / dn * 100) : "", "Assigned tasks": x.assigned, "Avg task rating": x.rated ? +(x.ratingSum / x.rated).toFixed(2) : "", "Tasks rated": x.rated,
+        "Total minutes late": x.lateMins, "Done without proof": x.proofMissing, "Verified with issue": x.issues, "Month rating": x.monthRating ?? "", "Month comment": x.monthComment || "" }); }
+  }
+  sumRows.sort((a, b) => a.Month.localeCompare(b.Month) || a.Person.localeCompare(b.Person));
+  const taskRows = tasks.sort((a, b) => a.date.localeCompare(b.date) || (P(a.member).order ?? 99) - (P(b.member).order ?? 99)).map(t => { const r = trevs.get(t.id) || {};
+    return { Date: t.date, Due: t.due || t.date, "Due time": t.dueTime || "", Person: name(t.member), Role: role(t.member), Manager: t.manager ? name(t.manager) : "", Task: t.title, Category: t.category || "",
+      Type: t.kind === "assigned" ? "Assigned" + (t.createdBy && t.createdBy !== t.member ? " by " + name(t.createdBy) : "") : t.recId ? "Recurring" : "Own", Frequency: t.freq || "", Priority: t.priority || "normal",
+      Status: stat(t), "Completed at": t.completedAt || "", "Minutes late": t.lateMins ?? "", "Delay days": t.delayDays ?? "", Reason: t.reason || "", "Proof note": t.proofNote || "", "Proof link": t.proofLink || "",
+      Verified: t.verified === "ok" ? "OK" : t.verified === "issue" ? "Issue" : "", "Verified by": t.verifiedBy ? name(t.verifiedBy) : "", "Task rating": typeof r.rating === "number" ? r.rating : "", "Task comment": r.comment || "", "Reviewed by": r.by ? name(r.by) : "" }; });
+  const wb = XLSX.utils.book_new(), add = (rows, title, widths) => { const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ "(no data)": "" }]); if (widths) ws["!cols"] = widths.map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, title); };
+  add(sumRows, "Monthly summary", [9, 22, 22, 22, 7, 8, 8, 8, 8, 10, 10, 12, 10, 12, 12, 12, 11, 50]);
+  add(taskRows, "Tasks", [11, 11, 8, 22, 20, 18, 60, 18, 18, 9, 8, 9, 20, 10, 9, 30, 40, 30, 8, 16, 9, 40, 16]);
+  add(mrevs.map(r => ({ Month: r.month, Person: name(r.member), Rating: r.rating ?? "", Comment: r.comment || "", By: r.by ? name(r.by) : "" })), "Month reviews", [9, 22, 8, 80, 18]);
+  add(qrevs.map(r => ({ Quarter: r.q, Person: name(r.member), Rating: r.rating ?? "", Comment: r.comment || "", By: r.by ? name(r.by) : "" })), "Quarter reviews", [9, 22, 8, 80, 18]);
+  add(metrics.filter(x => months.includes(x.month)).flatMap(x => (x.items || []).map(i => ({ Month: x.month, Person: name(x.member), Metric: i.name, Target: i.target, Actual: i.actual, Note: i.note }))), "Metrics", [9, 22, 30, 12, 12, 40]);
+  add(sales.flatMap(d => Object.entries(d.lines || {}).map(([k, v]) => ({ From: d.from, To: d.to, "Product line": k.split("|")[0], Channel: chLabel(k.split("|")[1]), Owner: ownerOf(k.split("|")[0]) ? name(ownerOf(k.split("|")[0])) : "", Revenue: v.rev, Units: v.units, "Ad spend": v.ad, "Profit after VAT": v.profit }))), "Sales uploads", [11, 11, 26, 10, 20, 11, 8, 10, 14]);
+  add(Object.entries(targets).flatMap(([m, cells]) => Object.entries(cells).map(([k, v]) => ({ Month: m, "Product line": k.split("|")[0], Channel: chLabel(k.split("|")[1]), Owner: ownerOf(k.split("|")[0]) ? name(ownerOf(k.split("|")[0])) : "", "Target (£)": v }))), "Targets", [9, 26, 10, 20, 11]);
+  add(sortedKeys([...S.people.keys()]).map(k => ({ Person: name(k), Role: role(k), "Reports to": managersOf(k).map(name).join(" & "), Email: P(k).email || "", Active: P(k).active === false ? "No" : "Yes" })), "Team", [22, 24, 26, 30, 7]);
+  XLSX.writeFile(wb, `Team-Tracker-${from}${to !== from ? "-to-" + to : ""}.xlsx`);
+  toast(`Exported ${taskRows.length} tasks, ${sumRows.length} monthly summaries and all reviews.`);
+}
+$("#qExport").addEventListener("click", async () => { const ms = periodMonths().filter(m => m >= DATA_START && m <= todayISO().slice(0, 7)); if (!ms.length) { toast("No data in this period yet."); return; } try { await exportRange(ms[0], ms[ms.length - 1]); } catch (e) { toast("Export failed: " + e.message); } });
+$("#bExport").addEventListener("click", async () => { const a = $("#bFrom").value, b = $("#bTo").value; if (!a || !b) { toast("Choose both months."); return; } try { await exportRange(a, b); } catch (e) { toast("Export failed: " + e.message); } });
+$("#bRebuild").addEventListener("click", async () => { const m = $("#bTo").value || todayISO().slice(0, 7); try { await buildSummary(m); toast(monthName(m) + " summary rebuilt."); } catch (e) { toast(e.message); } });
 $("#qSel").addEventListener("change", e => { S.qSel = e.target.value; syncSubs(); render(); });
 $("#qCards").addEventListener("click", e => { const c = e.target.closest(".qcard"); if (c) { S.qMember = S.qMember === c.dataset.q ? null : c.dataset.q; render(); } });
 $("#qDetail").addEventListener("change", async e => {
@@ -652,6 +798,8 @@ $("#qDetail").addEventListener("click", async e => { if (!e.target.closest("#qCo
 
 /* ---------------- team view (admin) ---------------- */
 function renderTeam() {
+  if (!$("#bFrom").value) $("#bFrom").value = [DATA_START, prevMonth(todayISO().slice(0, 7))].sort().pop();
+  if (!$("#bTo").value) $("#bTo").value = todayISO().slice(0, 7);
   const keys = sortedKeys([...S.people.keys()]);
   const mgrOpts = sel => `<option value="">— nobody —</option>` + keys.map(k => `<option value="${k}" ${k === sel ? "selected" : ""}>${esc(P(k).name)}</option>`).join("");
   $("#pBody").innerHTML = keys.map(k => { const p = P(k);
@@ -783,8 +931,28 @@ let salesUnsubs = [];
 function syncSales() {
   salesUnsubs.forEach(u => u()); salesUnsubs = []; const m = S.sMonth;
   salesUnsubs.push(onSnapshot(query(collection(db, "sales"), where("month", "==", m)), snap => { S.sales = new Map(snap.docs.map(d => [d.id, d.data()])); render(); }, e => banner("Couldn't load sales: " + e.message)));
-  salesUnsubs.push(onSnapshot(doc(db, "targets", m), snap => { S.targets = snap.exists() ? (snap.data().cells || {}) : {}; render(); }, () => {}));
-  salesUnsubs.push(onSnapshot(doc(db, "targets", prevMonth(m)), snap => { S.prevTargets = snap.exists() ? (snap.data().cells || {}) : {}; }, () => {}));
+  salesUnsubs.push(onSnapshot(query(collection(db, "targets"), where("month", "==", m)), snap => { S.targets = mergeTargets(snap.docs, m); render(); }, e => banner("Couldn't load targets: " + e.message)));
+  salesUnsubs.push(onSnapshot(query(collection(db, "targets"), where("month", "==", prevMonth(m))), snap => { S.prevTargets = mergeTargets(snap.docs, prevMonth(m)); }, () => {}));
+}
+/* Targets live in one shared doc per month ("2026-12", set by the admin) plus one doc per product manager ("2026-12__sana", from their uploads).
+   A product manager's doc only counts for the product lines they own. */
+function mergeTargets(docs, m) {
+  const out = {}, apply = cells => { for (const [k, v] of Object.entries(cells || {})) { if (v === null || v === undefined || v === "") delete out[k]; else out[k] = +v; } };
+  const base = docs.find(d => d.id === m); if (base) apply(base.data().cells);
+  for (const d of docs) { const x = d.data(); if (d.id === m || !x.pm) continue; const own = {}; for (const [k, v] of Object.entries(x.cells || {})) if (ownerOf(k.split("|")[0]) === x.pm) own[k] = v; apply(own); }
+  return out;
+}
+const canEditTargets = () => !S.preview && (S.isAdmin || P(S.me).type === "pm");
+const canEditLine = c => S.isAdmin || ownerOf(c) === S.me;
+/* Save target cells, each into its product manager's doc for the month. */
+async function saveTargets(m, cells) {
+  const byDoc = new Map();
+  for (const [k, v] of Object.entries(cells)) {
+    const o = ownerOf(k.split("|")[0]); if (!S.isAdmin && o !== S.me) continue;
+    const id = o ? m + "__" + o : m; if (!byDoc.has(id)) byDoc.set(id, { o, cells: {} }); byDoc.get(id).cells[k] = v;
+  }
+  for (const [id, { o, cells: c }] of byDoc) await guard(setDoc(doc(db, "targets", id), o ? { month: m, pm: o, cells: c, updatedAt: now(), by: S.me } : { month: m, cells: c, updatedAt: now(), by: S.me }, { merge: true }));
+  return [...byDoc.values()].reduce((a, x) => a + Object.keys(x.cells).length, 0);
 }
 /* Month-to-date = the latest "1st of month to X" upload plus any single days after it; otherwise all single-day uploads. */
 function monthAgg() {
@@ -889,13 +1057,16 @@ function renderSales() {
   $("#sTop").innerHTML = top.length ? top.map(p => `<tr><td><div class="ttl">${esc(p.title || p.sku)}</div><span class="cat">${esc(p.sku || "")}</span> <span class="cat">${esc(p.parent || "")}</span></td><td>${esc(brandOf(p.title))}</td><td>${esc(chLabel(p.ch))}</td><td>${esc(p.cat)}</td>
     <td class="num">${money(p.rev)}</td><td class="num">${p.units}</td><td class="num ${p.profit < 0 ? "neg" : ""}">${p.rev ? pct(p.profit, p.rev) + "%" : "–"}</td><td class="num">${p.rev ? pct(Math.abs(p.ad), p.rev) + "%" : "–"}</td></tr>`).join("") : `<tr><td colspan="8" class="hint">No products yet.</td></tr>`;
   // admin editors
-  const admin = S.isAdmin && !S.preview;
-  $("#sTargetsCard").hidden = !admin; $("#sOwnersCard").hidden = !admin;
-  if (admin) {
+  const admin = S.isAdmin && !S.preview, tEdit = canEditTargets();
+  $("#sTargetsCard").hidden = !tEdit; $("#sOwnersCard").hidden = !admin; $("#sCopyPrev").hidden = !tEdit;
+  if (tEdit) {
     $("#sTargetsMonth").textContent = monthName(m);
-    const all = allCategories(agg);
+    const all = allCategories(agg).filter(canEditLine);
     $("#sTHead").innerHTML = `<tr><th>Product line</th>${CHANNELS.map(([, l]) => `<th class="num">${esc(l)}</th>`).join("")}<th class="num">Total</th></tr>`;
-    $("#sTBody").innerHTML = all.map(c => `<tr><td>${esc(c)}</td>${CHANNELS.map(([ch]) => `<td><input type="number" min="0" step="100" data-tk="${esc(c + "|" + ch)}" value="${S.targets[c + "|" + ch] ?? ""}" placeholder="–"></td>`).join("")}<td class="num">${money(CHANNELS.reduce((a, [ch]) => a + (+S.targets[c + "|" + ch] || 0), 0))}</td></tr>`).join("");
+    $("#sTBody").innerHTML = (all.length ? "" : `<tr><td colspan="10" class="hint">No product lines are assigned to you yet. Ask Fakhar to set the owners.</td></tr>`) + all.map(c => `<tr><td>${esc(c)}</td>${CHANNELS.map(([ch]) => `<td><input type="number" min="0" step="100" data-tk="${esc(c + "|" + ch)}" value="${S.targets[c + "|" + ch] ?? ""}" placeholder="–"></td>`).join("")}<td class="num">${money(CHANNELS.reduce((a, [ch]) => a + (+S.targets[c + "|" + ch] || 0), 0))}</td></tr>`).join("");
+  }
+  if (admin) {
+    const all = allCategories(agg);
     const pms = sortedKeys([...S.people.keys()].filter(k => ["pm", "head"].includes(P(k).type) && P(k).active !== false));
     $("#sOwners").innerHTML = all.map(c => `<label>${esc(c)}<select data-own="${esc(c)}"><option value="none">Unassigned</option>${pms.map(k => `<option value="${k}" ${ownerOf(c) === k ? "selected" : ""}>${esc(P(k).name)}</option>`).join("")}</select></label>`).join("");
   }
@@ -945,13 +1116,69 @@ $("#sChannels").addEventListener("click", e => {
   LS.sChannels = [...S.sChannels]; saveLS(); render();
 });
 $("#sTBody").addEventListener("change", async e => {
-  const k = e.target.dataset.tk; if (!k || !S.isAdmin) return; const v = e.target.value === "" ? null : Math.max(0, Math.round(+e.target.value));
-  try { await guard(setDoc(doc(db, "targets", S.sMonth), { month: S.sMonth, cells: { [k]: v }, updatedAt: now() }, { merge: true })); } catch (err) {}
+  const k = e.target.dataset.tk; if (!k || !canEditTargets() || !canEditLine(k.split("|")[0])) return; const v = e.target.value === "" ? null : Math.max(0, Math.round(+e.target.value));
+  try { await saveTargets(S.sMonth, { [k]: v }); } catch (err) {}
 });
 $("#sCopyPrev").addEventListener("click", async () => {
   const prev = S.prevTargets || {}; if (!Object.keys(prev).length) { toast("No targets saved for " + monthName(prevMonth(S.sMonth)) + "."); return; }
-  try { await guard(setDoc(doc(db, "targets", S.sMonth), { month: S.sMonth, cells: prev, updatedAt: now() }, { merge: true })); toast("Copied " + monthName(prevMonth(S.sMonth)) + " targets. Adjust any that change."); } catch (err) {}
+  try { const n = await saveTargets(S.sMonth, prev); toast(n ? "Copied " + n + " targets from " + monthName(prevMonth(S.sMonth)) + ". Adjust any that change." : "None of last month's targets are for your product lines."); } catch (err) {}
 });
+
+/* ---------- targets template: download pre-filled, fill in Excel, upload ---------- */
+const CH_ALIASES = { amazon: "amazon", amazonuk: "amazon", ebay: "ebay", tiktok: "tiktok", tiktokshop: "tiktok", temu: "temu", bq: "bnq", bnq: "bnq", bandq: "bnq", shopify: "shopify", wayfair: "wayfair", avasam: "avasam" };
+const chFrom = v => CH_ALIASES[String(v || "").toLowerCase().replace(/[^a-z]/g, "")] || null;
+const MONTHS = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
+function monthFrom(v) {
+  if (v == null || v === "") return null;
+  if (typeof v === "number" && v > 30000) { const d = new Date(Math.round((v - 25569) * 864e5)); return d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1); }
+  const t = String(v).trim().toLowerCase();
+  let m = t.match(/^(\d{4})[-\/.](\d{1,2})/); if (m) return m[1] + "-" + pad(+m[2]);
+  m = t.match(/^(\d{1,2})[-\/.](\d{4})$/); if (m) return m[2] + "-" + pad(+m[1]);
+  m = t.match(/([a-z]{3})[a-z]*[\s\-']*(\d{2,4})/); if (m && MONTHS.includes(m[1])) return (m[2].length === 2 ? "20" + m[2] : m[2]) + "-" + pad(MONTHS.indexOf(m[1]) + 1);
+  return null;
+}
+$("#sTplBtn").addEventListener("click", async () => {
+  try {
+    const XLSX = await loadXLSX(), m = S.sMonth, agg = monthAgg();
+    const lines = allCategories(agg).filter(canEditLine).sort((a, b) => (P(ownerOf(a)).order ?? 99) - (P(ownerOf(b)).order ?? 99) || a.localeCompare(b));
+    const aoa = [["Sales targets"], ["Month", m], ["Fill in column D only: the monthly sales target in £ for each product line and channel. Leave it blank if there's no target. Don't change the other columns."], [],
+      ["Product manager", "Product line", "Channel", "Monthly target (£)"]];
+    for (const c of lines) for (const [ch, l] of CHANNELS) aoa.push([ownerOf(c) ? P(ownerOf(c)).name : "Unassigned", c, l, S.targets[c + "|" + ch] ?? ""]);
+    const ws = XLSX.utils.aoa_to_sheet(aoa); ws["!cols"] = [{ wch: 22 }, { wch: 28 }, { wch: 12 }, { wch: 20 }];
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Targets");
+    XLSX.writeFile(wb, `Targets-${m}${S.isAdmin ? "" : "-" + P(S.me).name.split(" ")[0]}.xlsx`);
+  } catch (e) { toast(e.message); }
+});
+$("#sTFile").addEventListener("change", async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; try { await uploadTargets(f); } catch (err) { if (err.message !== "preview") toast(err.message); } });
+async function uploadTargets(file) {
+  if (!canEditTargets()) return;
+  const XLSX = await loadXLSX();
+  const wb = XLSX.read(await file.arrayBuffer(), { type: "array" }); const ws = wb.Sheets[wb.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
+  const low = r => (r || []).map(x => String(x ?? "").trim().toLowerCase());
+  const hi = rows.findIndex(r => { const l = low(r); return l.some(x => x.startsWith("product line")) && l.some(x => x.startsWith("channel")) && l.some(x => x.includes("target")); });
+  if (hi < 0) throw new Error("This isn't the targets template. Use “Download template” and fill in that file.");
+  const h = low(rows[hi]), ci = { line: h.findIndex(x => x.startsWith("product line")), ch: h.findIndex(x => x.startsWith("channel")), t: h.findIndex(x => x.includes("target")), month: h.findIndex(x => x === "month") };
+  let fileMonth = null;
+  for (const r of rows.slice(0, hi)) { const l = low(r), i = l.indexOf("month"); if (i >= 0) { fileMonth = monthFrom((r.slice(i + 1).find(x => x != null && String(x).trim() !== ""))); if (fileMonth) break; } }
+  const known = new Map(allCategories(monthAgg()).map(c => [c.toLowerCase(), c]));
+  const byMonth = new Map(), skipped = new Set(), badCh = new Set(); let blanks = 0;
+  for (const r of rows.slice(hi + 1)) {
+    if (!r || r[ci.line] == null || String(r[ci.line]).trim() === "") continue;
+    const raw = String(r[ci.line]).trim(), c = known.get(raw.toLowerCase()) || raw, ch = chFrom(r[ci.ch]);
+    if (!ch) { badCh.add(String(r[ci.ch] ?? "(blank)")); continue; }
+    const tv = r[ci.t]; if (tv == null || String(tv).trim() === "") { blanks++; continue; }
+    const v = Math.max(0, Math.round(num(tv)));
+    if (!canEditLine(c)) { skipped.add(c); continue; }
+    const m = (ci.month >= 0 && monthFrom(r[ci.month])) || fileMonth || S.sMonth;
+    if (!byMonth.has(m)) byMonth.set(m, {}); byMonth.get(m)[c + "|" + ch] = v;
+  }
+  if (!byMonth.size) throw new Error("No targets found in the file. Fill in the “Monthly target (£)” column and upload again." + (skipped.size ? " (Skipped lines you don't own: " + [...skipped].join(", ") + ")" : ""));
+  let n = 0; for (const [m, cells] of byMonth) n += await saveTargets(m, cells);
+  const months = [...byMonth.keys()].sort();
+  if (!months.includes(S.sMonth)) { S.sMonth = months[0]; syncSales(); }
+  toast(`Saved ${n} target${n > 1 ? "s" : ""} for ${months.map(monthName).join(", ")}.` + (skipped.size ? ` Skipped ${skipped.size} product line${skipped.size > 1 ? "s" : ""} you don't own: ${[...skipped].slice(0, 4).join(", ")}${skipped.size > 4 ? "…" : ""}.` : "") + (badCh.size ? ` Unknown channel: ${[...badCh].slice(0, 3).join(", ")}.` : ""));
+}
 $("#sOwners").addEventListener("change", async e => {
   const c = e.target.dataset.own; if (!c || !S.isAdmin) return;
   try { await guard(setDoc(doc(db, "catalog", "owners"), { map: { [c]: e.target.value }, updatedAt: now() }, { merge: true })); toast(c + " → " + (e.target.value === "none" ? "Unassigned" : P(e.target.value).name)); } catch (err) {}
@@ -959,8 +1186,8 @@ $("#sOwners").addEventListener("change", async e => {
 
 /* ---------------- preview as another person (admin only) ---------------- */
 function resetDataSubs() {
-  [S.taskSubs, S.rSubs, S.mSubs, S.openSubs].forEach(m => { m.forEach(s => s.unsub()); m.clear(); });
-  S.tasks.clear(); S.reviews.clear(); S.metrics.clear(); S.openTasks.clear();
+  [S.taskSubs, S.rSubs, S.mSubs, S.openSubs, S.sumSubs].forEach(m => { m.forEach(s => s.unsub()); m.clear(); });
+  S.tasks.clear(); S.reviews.clear(); S.metrics.clear(); S.openTasks.clear(); S.summaries.clear();
 }
 function setPreview(k) {
   const real = S.realMe || S.me;

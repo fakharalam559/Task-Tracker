@@ -343,3 +343,10 @@ table.targets td:first-child{font-weight:700;color:var(--ink);white-space:nowrap
 .seg.multi button{border:1px solid var(--line);background:var(--surface-2);padding:5px 10px}
 .seg.multi button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);box-shadow:none}
 #v-sales .pageHead .toolbar{flex-wrap:wrap;justify-content:flex-end}
+
+/* quarter & year review */
+.qrow{padding:10px 0;border-bottom:1px solid var(--line)}
+.qrow:last-child{border-bottom:0}
+.rbig.sm{font-size:22px}
+table.trend .ach{min-width:140px}
+#qSel optgroup{font-weight:600}

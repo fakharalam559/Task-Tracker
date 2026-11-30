@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=8">
+<link rel="stylesheet" href="styles.css?v=10">
 </head>
 <body>
 
@@ -56,7 +56,7 @@
       <button class="tab" data-tab="metrics" aria-selected="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-6"/></svg><span>Monthly metrics</span></button>
       <button class="tab" data-tab="quarter" aria-selected="false">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 6.5 7 .9-5 4.8 1.3 7-6.3-3.5-6.3 3.5L7 14.2 2 9.4l7-.9z"/></svg><span>Quarter review</span></button>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 6.5 7 .9-5 4.8 1.3 7-6.3-3.5-6.3 3.5L7 14.2 2 9.4l7-.9z"/></svg><span>Quarter &amp; year</span></button>
       <button class="tab" data-tab="team" aria-selected="false" hidden id="teamTab">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9"/><path d="M16 3.1a4 4 0 0 1 0 7.8"/></svg><span>Team &amp; logins</span></button>
     </nav>
@@ -173,8 +173,8 @@
         <div class="scrollx"><table><thead><tr><th>Product</th><th>Brand</th><th>Channel</th><th>Line</th><th class="num">Sales</th><th class="num">Units</th><th class="num">Margin</th><th class="num">TACoS</th></tr></thead><tbody id="sTop"></tbody></table></div>
       </details>
       <div class="card" id="sTargetsCard" hidden>
-        <div><h2>Targets for <span id="sTargetsMonth"></span></h2><p class="hint">Monthly sales target (£) for each product line and channel. Leave blank if there is no target. Saves as you type.</p></div>
-        <div class="row"><button class="btn sm" id="sCopyPrev">Copy last month’s targets</button></div>
+        <div><h2>Targets for <span id="sTargetsMonth"></span></h2><p class="hint">Monthly sales target (£) for each product line and channel. Either type them in below (they save as you type), or click <b>Download template</b>, fill in the targets in Excel, and upload the file. Product managers can only set targets for their own product lines.</p></div>
+        <div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn sm" id="sTplBtn" type="button">Download template</button><label class="btn primary sm">Upload targets<input type="file" id="sTFile" accept=".xlsx,.xls,.csv" hidden></label><button class="btn ghost sm" id="sCopyPrev">Copy last month’s targets</button></div>
         <div class="scrollx live"><table class="targets"><thead id="sTHead"></thead><tbody id="sTBody"></tbody></table></div>
       </div>
       <div class="card" id="sOwnersCard" hidden>
@@ -209,8 +209,8 @@
     <!-- QUARTER -->
     <section id="v-quarter" class="view" hidden>
       <header class="pageHead">
-        <div><p class="eyebrow">Appraisal-ready</p><h1>Quarter review</h1></div>
-        <div class="toolbar"><label class="field inline"><span>Quarter</span><select id="qSel"></select></label></div>
+        <div><p class="eyebrow">Appraisal-ready</p><h1>Quarter &amp; year review</h1></div>
+        <div class="toolbar"><label class="field inline"><span>Period</span><select id="qSel"></select></label><button class="btn" id="qExport" type="button" hidden>Export to Excel</button></div>
       </header>
       <div class="qcards" id="qCards"></div>
       <div id="qDetail"></div>
@@ -235,6 +235,16 @@
         </form>
       </div>
       <div class="card">
+        <h2>Export &amp; backup</h2>
+        <p class="hint">Download everything for a range of months as one Excel file: monthly summary per person, every task with its status, proof and rating, month and quarter reviews, metrics, sales and targets. Do this on the 1st of every month and keep the file as your backup. The free Firebase plan keeps no backups of its own.</p>
+        <div class="row" style="flex-wrap:wrap;gap:10px;align-items:flex-end">
+          <label class="field"><span>From month</span><input type="month" id="bFrom"></label>
+          <label class="field"><span>To month</span><input type="month" id="bTo"></label>
+          <button class="btn primary" id="bExport" type="button">Export to Excel</button>
+          <button class="btn ghost" id="bRebuild" type="button" title="Recalculate the summary for the “To” month now">Rebuild month summary</button>
+        </div>
+      </div>
+      <div class="card">
         <h2>Import data</h2>
         <p class="hint">Choose <b>team-update.json</b> to add the new team members, team leads and their channels. (The original <b>import-data.json</b> was the one-time first import.) Importing never duplicates anything, and it doesn’t touch task statuses.</p>
         <div class="row"><input type="file" id="importFile" accept=".json,application/json"><button class="btn" id="importBtn">Import</button></div>
@@ -249,6 +259,6 @@
 </div>
 
 <div class="toast" id="toast" hidden></div>
-<script type="module" src="app.js?v=8"></script>
+<script type="module" src="app.js?v=10"></script>
 </body>
 </html>
