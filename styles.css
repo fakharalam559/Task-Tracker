@@ -441,3 +441,13 @@ table.ranks td{vertical-align:middle}
 .rdList{margin:0;padding-left:16px;display:grid;gap:4px;font-size:.85rem}
 .rdList li.red::marker{color:#EF4444}
 .rdList li.amber::marker{color:#F59E0B}
+
+/* sales filters */
+.salesFilters{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+.salesFilters .grow{flex:1;min-width:240px}
+.salesFilters .grow input{width:100%}
+
+/* listing rank range status */
+.chip.crucial{background:#DC2626;color:#fff}
+.chip.worse{background:#7F1D1D;color:#fff}
+.chip.crucial::before,.chip.worse::before{background:#fff}

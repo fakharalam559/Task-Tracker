@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=19">
+<link rel="stylesheet" href="styles.css?v=20">
 </head>
 <body>
 
@@ -167,10 +167,17 @@
       </header>
       <div class="uploadStatus" id="upSales" hidden></div>
       <div class="dataNote" id="sNote"></div>
+      <div class="filters salesFilters">
+        <label class="field inline" id="sOwnerWrap"><span>Product manager</span><select id="sOwner"></select></label>
+        <label class="field inline"><span>Product line</span><select id="sLine"></select></label>
+        <label class="field inline grow"><span>Listing</span><input type="search" id="sFind" list="sFindList" placeholder="Name, SKU or parent ASIN" autocomplete="off"></label>
+        <datalist id="sFindList"></datalist>
+        <button class="btn ghost sm" id="sFindClear" type="button" hidden>Clear filters</button>
+      </div>
       <div class="kpis" id="sKpis"></div>
       <div class="tablewrap live">
         <table class="sales">
-          <thead><tr><th>Product line</th><th class="num">Target</th><th class="num">Sales</th><th style="width:200px">Achieved</th><th class="num">Units</th><th class="num">Margin</th><th class="num">TACoS</th><th style="width:130px">Status</th></tr></thead>
+          <thead id="sHead"></thead>
           <tbody id="sBody"></tbody>
         </table>
       </div>
@@ -206,7 +213,7 @@
       <div class="kpis" id="rkKpis"></div>
       <div class="tablewrap live">
         <table class="ranks" style="min-width:860px">
-          <thead><tr><th>Product</th><th class="num" style="width:130px">Market rank</th><th class="num" style="width:130px" id="rkPrevHead">Previous</th><th style="width:170px" id="rkTodayHead">Today's rank</th><th style="width:150px">vs market rank</th></tr></thead>
+          <thead><tr><th>Product</th><th class="num" style="width:150px">Market rank range</th><th class="num" style="width:130px" id="rkPrevHead">Previous</th><th style="width:170px" id="rkTodayHead">Today's rank</th><th style="width:190px">vs market rank</th></tr></thead>
           <tbody id="rkDaily"></tbody>
         </table>
       </div>
@@ -236,7 +243,7 @@
         <div class="cardhead" style="flex-wrap:wrap;gap:10px"><div><h2 id="rkTitle">Listing ranks</h2><p class="hint">Monthly summary of the daily ranks entered on the Listing ranks page, against each listing's market rank target. Used for the Listing Rankings KRA.</p></div>
           <button class="btn sm" id="rkGo" type="button">Open Listing ranks</button></div>
         <div class="kpis" id="rkSummary" style="padding:0 20px"></div>
-        <div class="scrollx"><table style="min-width:820px"><thead><tr><th>Listing</th><th>Channel</th><th class="num">Market rank</th><th class="num">Average</th><th class="num">Best</th><th class="num">Latest</th><th class="num">Days</th><th>Status</th></tr></thead><tbody id="rkBody"></tbody></table></div>
+        <div class="scrollx"><table style="min-width:820px"><thead><tr><th>Listing</th><th>Channel</th><th class="num">Market rank range</th><th class="num">Average</th><th class="num">Best</th><th class="num">Latest</th><th class="num">Days</th><th>Status</th></tr></thead><tbody id="rkBody"></tbody></table></div>
       </div>
     </section>
 
@@ -330,6 +337,6 @@
 </div>
 
 <div class="toast" id="toast" hidden></div>
-<script type="module" src="app.js?v=19"></script>
+<script type="module" src="app.js?v=20"></script>
 </body>
 </html>
