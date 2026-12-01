@@ -493,3 +493,5 @@ table.rp tr:not(.rpTitle):not(.rpH1):not(.rpH2) > th{font-family:Cambria,Georgia
 table.rp .rpName{text-align:left !important}
 table.rp .rpTitle th,table.rp .rpH1 th,table.rp .rpH2 th{text-align:center !important}
 table.rp .rpH1 th.rpName{text-align:left !important}
+
+.genNote{border:1px solid var(--line);background:var(--accent-soft);color:var(--accent);border-radius:12px;padding:8px 14px;margin-bottom:12px;font-weight:600;font-size:.9rem}
