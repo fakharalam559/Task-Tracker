@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=18">
+<link rel="stylesheet" href="styles.css?v=19">
 </head>
 <body>
 
@@ -287,23 +287,23 @@
 
     <!-- TEAM (admin) -->
     <section id="v-team" class="view" hidden>
-      <header class="pageHead"><div><p class="eyebrow">Admin</p><h1>Team &amp; logins</h1></div></header>
+      <header class="pageHead"><div><p class="eyebrow" id="teamEyebrow">Admin</p><h1>Team &amp; logins</h1></div></header>
       <div class="card">
-        <p class="hint">Set each person’s work email and who they report to, then create their login. “Create login” emails them a link to set their own password. A manager or team lead can edit tasks, recurring tasks, ratings and comments only for the people below them; a product manager also covers their team leads’ members. Use “Also reports to” for someone who works for two managers.</p>
+        <p class="hint" id="teamHint">Set each person’s work email and who they report to, then create their login. “Create login” emails them a link to set their own password. A manager or team lead can edit tasks, recurring tasks, ratings and comments only for the people below them; a product manager also covers their team leads’ members. Use “Also reports to” for someone who works for two managers.</p>
         <div class="scrollx live">
           <table style="min-width:1270px;table-layout:fixed">
             <thead><tr><th style="width:210px">Name</th><th style="width:170px">Level</th><th style="width:180px">Reports to</th><th style="width:180px">Also reports to</th><th style="width:240px">Login email</th><th style="width:250px"></th></tr></thead>
             <tbody id="pBody"></tbody>
           </table>
         </div>
-        <form id="pAdd" class="rgrid" autocomplete="off">
+        <form id="pAdd" class="rgrid adminOnly" autocomplete="off">
           <label class="field"><span>New person</span><input type="text" id="pName" placeholder="Full name" required maxlength="80"></label>
           <label class="field"><span>Level</span><select id="pType"></select></label>
           <label class="field"><span>Reports to</span><select id="pMgr"></select></label>
           <button class="btn primary" type="submit">Add person</button>
         </form>
       </div>
-      <div class="card">
+      <div class="card adminOnly">
         <h2>Export &amp; backup</h2>
         <p class="hint">Download everything for a range of months as one Excel file: monthly summary per person, every task with its status, proof and rating, month and quarter reviews, metrics, sales and targets. Do this on the 1st of every month and keep the file as your backup. The free Firebase plan keeps no backups of its own.</p>
         <div class="row" style="flex-wrap:wrap;gap:10px;align-items:flex-end">
@@ -313,7 +313,7 @@
           <button class="btn ghost" id="bRebuild" type="button" title="Recalculate the summary for the “To” month now">Rebuild month summary</button>
         </div>
       </div>
-      <div class="card">
+      <div class="card adminOnly">
         <h2>Import data</h2>
         <p class="hint">Choose <b>team-update.json</b> to add the new team members, team leads and their channels. (The original <b>import-data.json</b> was the one-time first import.) Importing never duplicates anything, and it doesn’t touch task statuses.</p>
         <div class="row"><input type="file" id="importFile" accept=".json,application/json"><button class="btn" id="importBtn">Import</button></div>
@@ -330,6 +330,6 @@
 </div>
 
 <div class="toast" id="toast" hidden></div>
-<script type="module" src="app.js?v=18"></script>
+<script type="module" src="app.js?v=19"></script>
 </body>
 </html>
