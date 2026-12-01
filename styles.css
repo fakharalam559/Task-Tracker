@@ -433,3 +433,11 @@ table.ranks td{vertical-align:middle}
 .trend.up{color:#15803D}
 .trend.down{color:#B91C1C}
 .ghStats{margin-left:auto}
+
+/* readiness check */
+.rdTable td{vertical-align:top}
+.rdRow{cursor:pointer}
+.rdRow:hover td{background:rgba(91,91,240,.04)}
+.rdList{margin:0;padding-left:16px;display:grid;gap:4px;font-size:.85rem}
+.rdList li.red::marker{color:#EF4444}
+.rdList li.amber::marker{color:#F59E0B}

@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=16">
+<link rel="stylesheet" href="styles.css?v=18">
 </head>
 <body>
 
@@ -260,6 +260,10 @@
           <button class="btn ghost" id="aRefresh" type="button" title="Re-read the latest data">Refresh data</button>
         </div>
       </header>
+      <div class="card" id="rdCard">
+        <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px"><div><h2>Readiness check</h2><p class="hint" id="rdNote"></p></div><button class="btn primary sm" id="rdRun" type="button">Run check</button></div>
+        <div class="scrollx"><table class="rdTable" style="min-width:760px"><thead><tr><th style="width:240px">Person</th><th style="width:150px">Status</th><th>What's missing</th></tr></thead><tbody id="rdBody"></tbody></table></div>
+      </div>
       <div class="card">
         <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px"><div><h2>Export for Zoho</h2><p class="hint">Excel follows the Zoho order: KRA → goal → data → rating → comment, then competencies and the final score. PDF opens the print window; choose “Save as PDF”.</p></div>
         <div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn primary sm" id="aXlsx" type="button">Excel: this employee</button><button class="btn sm" id="aXlsxAll" type="button">Excel: my whole team</button><button class="btn sm" id="aPdf" type="button">PDF: this employee</button><button class="btn ghost sm" id="aPdfAll" type="button">PDF: whole team</button></div></div>
@@ -326,6 +330,6 @@
 </div>
 
 <div class="toast" id="toast" hidden></div>
-<script type="module" src="app.js?v=16"></script>
+<script type="module" src="app.js?v=18"></script>
 </body>
 </html>
