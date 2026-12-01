@@ -451,3 +451,45 @@ table.ranks td{vertical-align:middle}
 .chip.crucial{background:#DC2626;color:#fff}
 .chip.worse{background:#7F1D1D;color:#fff}
 .chip.crucial::before,.chip.worse::before{background:#fff}
+
+/* Daily product report — same layout as the Teams screenshot */
+.rpCard{padding:16px}
+.rpBar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.rpSheet{display:inline-block;background:#fff;padding:0}
+table.rp{border-collapse:collapse;font-family:Calibri,"Segoe UI",Arial,sans-serif;color:#000;min-width:1100px;background:#fff}
+table.rp th,table.rp td{border:1px solid #6b6b6b;padding:4px 8px;text-align:center;white-space:nowrap;font-size:15px;line-height:1.25}
+table.rp td{text-align:right}
+table.rp .rpTitle th{background:#F4B183;font-size:30px;font-weight:700;padding:8px}
+table.rp .rpTitle .acct{font-size:17px;font-weight:700;line-height:1.2}
+table.rp .rpTitle .acct small{display:block;font-size:12px}
+table.rp .rpH1 th{font-size:18px;font-weight:500}
+table.rp .rpH2 th{font-size:14px;font-weight:600}
+table.rp .rpName{background:#F4B183;font-size:28px !important;font-weight:700 !important;min-width:150px}
+table.rp tbody th, table.rp tr > th:first-child{text-align:left}
+table.rp tr:not(.rpTitle):not(.rpH1):not(.rpH2) > th{background:#F8CBAD;font-size:18px;font-weight:600;text-align:left;font-family:Cambria,Georgia,serif}
+table.rp .st{background:#FCE4D6}
+table.rp th.st{background:#F4B183}
+table.rp td.st{text-align:center;font-size:17px}
+table.rp td.wk{font-weight:600}
+table.rp .wkly{background:#E2EFDA}
+table.rp th.wkly{background:#C6E0B4}
+table.rp .dly{background:#DDEBF7}
+table.rp th.dly{background:#BDD7EE}
+table.rp .l7{background:#E2EFDA}
+table.rp th.l7{background:#C6E0B4}
+table.rp .dy{background:#DDEBF7}
+table.rp th.dy{background:#BDD7EE}
+table.rp .sep{border-left:4px solid #000}
+table.rp .bsrH{background:#F4B183;font-size:16px;font-weight:700}
+table.rp .bsrH small{display:block;font-size:12px;font-weight:600}
+table.rp td.bsr{background:#F4B183;font-size:44px;font-weight:700;text-align:center}
+table.rp tr.rpTotal > th, table.rp tr.rpTotal td{font-weight:700;font-size:18px}
+table.rp tr.rpTotal td.st{font-size:20px}
+/* report: undo the app's table-header styling so it matches the Excel layout */
+table.rp th{text-transform:none !important;letter-spacing:0 !important;color:#000 !important;text-align:center;vertical-align:middle;font-family:Calibri,"Segoe UI",Arial,sans-serif}
+table.rp .rpTitle th{text-align:center}
+table.rp .rpTitle th.acct{text-align:center}
+table.rp tr:not(.rpTitle):not(.rpH1):not(.rpH2) > th{font-family:Cambria,Georgia,serif;text-align:left}
+table.rp .rpName{text-align:left !important}
+table.rp .rpTitle th,table.rp .rpH1 th,table.rp .rpH2 th{text-align:center !important}
+table.rp .rpH1 th.rpName{text-align:left !important}
