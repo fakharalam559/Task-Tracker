@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=22">
+<link rel="stylesheet" href="styles.css?v=24">
 </head>
 <body>
 
@@ -171,8 +171,10 @@
       <div class="uploadStatus" id="upSales" hidden></div>
       <div class="dataNote" id="sNote"></div>
       <div class="filters salesFilters">
+        <div class="seg" id="sView" role="group" aria-label="View"><button type="button" data-view="lines">Product lines</button><button type="button" data-view="listings">Listings</button></div>
         <label class="field inline" id="sOwnerWrap"><span>Product manager</span><select id="sOwner"></select></label>
         <label class="field inline"><span>Product line</span><select id="sLine"></select></label>
+        <label class="field inline" id="sBrandWrap"><span>Brand</span><select id="sBrand"></select></label>
         <label class="field inline grow"><span>Listing</span><input type="search" id="sFind" list="sFindList" placeholder="Name, SKU or parent ASIN" autocomplete="off"></label>
         <datalist id="sFindList"></datalist>
         <button class="btn ghost sm" id="sFindClear" type="button" hidden>Clear filters</button>
@@ -329,6 +331,10 @@
           <button class="btn primary" type="submit">Add person</button>
         </form>
       </div>
+      <div class="card adminOnly" id="sSkuCard">
+        <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px"><div><h2>Product identifiers (child SKUs)</h2><p class="hint" id="sSkuNote">Map every child SKU to its listing name, product line and brand. Sales vs target, Listings, appraisals and daily reports then group by these names instead of Whatsales' own categories.</p></div>
+        <div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn sm" id="sSkuTpl" type="button">Download unmapped SKUs</button><label class="btn primary sm">Upload sheet<input type="file" id="sSkuFile" accept=".xlsx,.xls,.csv" hidden></label></div></div>
+      </div>
       <div class="card adminOnly">
         <h2>Export &amp; backup</h2>
         <p class="hint">Download everything for a range of months as one Excel file: monthly summary per person, every task with its status, proof and rating, month and quarter reviews, metrics, sales and targets. Do this on the 1st of every month and keep the file as your backup. The free Firebase plan keeps no backups of its own.</p>
@@ -356,6 +362,6 @@
 </div>
 
 <div class="toast" id="toast" hidden></div>
-<script type="module" src="app.js?v=22"></script>
+<script type="module" src="app.js?v=24"></script>
 </body>
 </html>
