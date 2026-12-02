@@ -495,3 +495,9 @@ table.rp .rpTitle th,table.rp .rpH1 th,table.rp .rpH2 th{text-align:center !impo
 table.rp .rpH1 th.rpName{text-align:left !important}
 
 .genNote{border:1px solid var(--line);background:var(--accent-soft);color:var(--accent);border-radius:12px;padding:8px 14px;margin-bottom:12px;font-weight:600;font-size:.9rem}
+
+/* v26: report editor checkboxes */
+.chkRow{display:flex;flex-wrap:wrap;gap:8px 16px;padding:8px 0}
+.chk{display:inline-flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;padding:6px 10px;border:1px solid var(--line,#e5e7eb);border-radius:8px;background:var(--surface)}
+.chk input{margin:0}
+.chk .hint{font-size:11.5px}

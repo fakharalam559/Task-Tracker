@@ -3,12 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- Security: only this site, Firebase, Google sign-in/reCAPTCHA and the two spreadsheet/image libraries may run here. To undo, delete this line. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://cdnjs.cloudflare.com https://www.google.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://www.google.com https://cdnjs.cloudflare.com; frame-src https://www.google.com https://recaptcha.google.com https://*.firebaseapp.com; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Team Daily Tracker · Necsols</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235B5BF0'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=24">
+<link rel="stylesheet" href="styles.css?v=26">
 </head>
 <body>
 
@@ -194,6 +197,11 @@
         <div><h2>Targets for <span id="sTargetsMonth"></span></h2><p class="hint">Monthly sales target (£) for each product line and channel. Either type them in below (they save as you type), or click <b>Download template</b>, fill in the targets in Excel, and upload the file. Product managers can only set targets for their own product lines.</p></div>
         <div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn sm" id="sTplBtn" type="button">Download template</button><label class="btn primary sm">Upload targets<input type="file" id="sTFile" accept=".xlsx,.xls,.csv" hidden></label><button class="btn ghost sm" id="sCopyPrev">Copy last month’s targets</button></div>
         <div class="scrollx live"><table class="targets"><thead id="sTHead"></thead><tbody id="sTBody"></tbody></table></div>
+        <div id="sLCard" hidden style="margin-top:18px">
+          <h3>Listing targets (Amazon)</h3>
+          <p class="hint">Monthly sales target (£) for each listing in the product identifier workbook. Progress shows in the <b>Listings</b> view above. A listing belongs to the product manager of the product line it sells under.</p>
+          <div class="scrollx live"><table class="targets"><thead><tr><th>Listing</th><th>Brand · account</th><th>Product line</th><th class="num">Sales so far</th><th class="num">Last month’s target</th><th style="width:140px">Target (£)</th></tr></thead><tbody id="sLBody"></tbody></table></div>
+        </div>
       </div>
       <div class="card" id="sOwnersCard" hidden>
         <div><h2>Product line owners</h2><p class="hint">Which product manager owns each product line. Each manager sees their own lines; their sales executives see the same lines. Product lines come from the Category column in Whatsales.</p></div>
@@ -344,6 +352,12 @@
           <button class="btn primary" id="bExport" type="button">Export to Excel</button>
           <button class="btn ghost" id="bRebuild" type="button" title="Recalculate the summary for the “To” month now">Rebuild month summary</button>
         </div>
+        <p class="hint" id="bLast"></p>
+      </div>
+      <div class="card adminOnly" id="auCard">
+        <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px"><div><h2>Change history</h2><p class="hint">Who changed ratings, comments, targets, KRAs, appraisals, reporting lines, emails, uploads and deleted tasks, and when. Only you can see this, and nobody can edit or delete it.</p></div>
+        <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center"><input type="search" id="auFilter" placeholder="Filter by name, action…" style="min-width:200px"><button class="btn sm" id="auLoad" type="button">Load latest</button></div></div>
+        <div class="scrollx"><table style="min-width:900px"><thead><tr><th style="width:140px">When</th><th style="width:150px">Who</th><th style="width:200px">What</th><th style="width:150px">For</th><th>Details</th></tr></thead><tbody id="auBody"></tbody></table></div>
       </div>
       <div class="card adminOnly">
         <h2>Import data</h2>
@@ -362,6 +376,6 @@
 </div>
 
 <div class="toast" id="toast" hidden></div>
-<script type="module" src="app.js?v=24"></script>
+<script type="module" src="app.js?v=26"></script>
 </body>
 </html>
